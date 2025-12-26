@@ -1,0 +1,22 @@
+[package]
+name = "livecity"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+winit = "0.29"
+wgpu = "0.19"
+env_logger = "0.11"
+log = "0.4"
+pollster = "0.3"
+bytemuck = { version = "1.16", features = ["derive"] }
+image = "0.24"
+egui = "0.27"
+egui-wgpu = "0.27"
+egui-winit = "0.27"
+
+[dev-dependencies]
+naga = { version = "0.19", features = ["wgsl-in", "glsl-out"] }
