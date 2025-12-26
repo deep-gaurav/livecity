@@ -7,7 +7,11 @@ struct TimeUniform {
     time: f32,    // 0..24
     sunrise: f32, // e.g. 6.0
     sunset: f32,  // e.g. 18.0
+    emission_strength: f32,
+    bloom_strength: f32,
+    flicker_trigger: u32,
     padding: f32,
+    padding2: f32, // Padding to 16-byte align (total 32 bytes)
 }
 
 pub struct State {
@@ -21,6 +25,10 @@ pub struct State {
     time_bind_group: wgpu::BindGroup,
     #[allow(dead_code)]
     city_texture: Texture,
+    #[allow(dead_code)]
+    win_data_texture: Texture,
+    #[allow(dead_code)]
+    win_glow_texture: Texture,
     // start_time: std::time::Instant, // Removed
 
     // Egui
@@ -30,6 +38,9 @@ pub struct State {
     time_val: f32, // 0..24
     sunrise_val: f32,
     sunset_val: f32,
+    emission_strength: f32,
+    bloom_strength: f32,
+    flicker_trigger: bool, // Egui uses bool, convert to u32 for shader
 }
 
 impl State {
@@ -117,11 +128,19 @@ impl State {
         let sunrise_val = 6.0;
         let sunset_val = 18.0;
 
+        let emission_strength = 3.0;
+        let bloom_strength = 1.0;
+        let flicker_trigger = false;
+
         let time_uniform = TimeUniform {
             time: time_val,
             sunrise: sunrise_val,
             sunset: sunset_val,
+            emission_strength,
+            bloom_strength,
+            flicker_trigger: 0,
             padding: 0.0,
+            padding2: 0.0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Time Buffer"),
@@ -132,6 +151,18 @@ impl State {
         // Load Textures
         let city_bytes = include_bytes!("../assets/city.png");
         let city_texture = Texture::from_bytes(&device, &queue, city_bytes, "city.png").unwrap();
+
+        let win_data_bytes = include_bytes!("../assets/windows_data.png");
+        let win_data_texture =
+            Texture::from_bytes(&device, &queue, win_data_bytes, "windows_data.png").unwrap();
+
+        let win_glow_bytes = include_bytes!("../assets/windows_glow.png");
+        let win_glow_texture =
+            Texture::from_bytes(&device, &queue, win_glow_bytes, "windows_glow.png").unwrap();
+
+        let street_lights_bytes = include_bytes!("../assets/street_lights.png");
+        let street_lights_texture =
+            Texture::from_bytes(&device, &queue, street_lights_bytes, "street_lights.png").unwrap();
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             entries: &[
@@ -164,6 +195,46 @@ impl State {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // Window Data Texture
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                // Window Glow Texture
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                // Window Sampler (Shared)
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // Streetlights Texture
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
             ],
             label: Some("time_bind_group_layout"),
         });
@@ -182,6 +253,22 @@ impl State {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&city_texture.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&win_data_texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&win_glow_texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&win_data_texture.sampler), // Clean reuse
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::TextureView(&street_lights_texture.view),
                 },
             ],
             label: Some("time_bind_group"),
@@ -239,6 +326,10 @@ impl State {
             time_buffer,
             time_bind_group,
             city_texture,
+            #[allow(unused)]
+            win_data_texture,
+            #[allow(unused)]
+            win_glow_texture,
             // start_time: std::time::Instant::now(),
             egui_platform,
             egui_renderer,
@@ -246,6 +337,9 @@ impl State {
             time_val,
             sunrise_val,
             sunset_val,
+            emission_strength,
+            bloom_strength,
+            flicker_trigger,
         }
     }
 
@@ -274,7 +368,11 @@ impl State {
             time: self.time_val,
             sunrise: self.sunrise_val,
             sunset: self.sunset_val,
+            emission_strength: self.emission_strength,
+            bloom_strength: self.bloom_strength,
+            flicker_trigger: if self.flicker_trigger { 1 } else { 0 },
             padding: 0.0,
+            padding2: 0.0,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
@@ -328,9 +426,22 @@ impl State {
             ui.add(egui::Slider::new(&mut self.sunset_val, 12.0..=24.0).text("Sunset Hour"));
 
             if ui.button("Reset defaults").clicked() {
-                self.time_val = 12.0;
                 self.sunrise_val = 6.0;
                 self.sunset_val = 18.0;
+                self.emission_strength = 3.0;
+                self.bloom_strength = 1.0;
+            }
+
+            ui.separator();
+            ui.label("Window Effects");
+            ui.add(egui::Slider::new(&mut self.emission_strength, 0.0..=20.0).text("Emission Str"));
+            ui.add(egui::Slider::new(&mut self.bloom_strength, 0.0..=5.0).text("Bloom Str"));
+
+            // Momentary button for trigger
+            if ui.button("Trigger Flicker").clicked() {
+                self.flicker_trigger = true;
+            } else {
+                self.flicker_trigger = false;
             }
         });
 
