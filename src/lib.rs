@@ -10,8 +10,13 @@ struct TimeUniform {
     emission_strength: f32,
     bloom_strength: f32,
     flicker_trigger: u32,
+    weather_type: u32,      // 0=Clear, 1=Rain, 2=Snow
+    weather_intensity: f32, // 0.0..1.0
+    wind_speed: f32,        // e.g. 0.5
+    animation_time: f32,    // Continually increasing seconds
     padding: f32,
-    padding2: f32, // Padding to 16-byte align (total 32 bytes)
+    padding2: f32,
+    // padding3 removed to match 48 bytes alignment
 }
 
 pub struct State {
@@ -29,18 +34,29 @@ pub struct State {
     win_lights_texture: Texture,
     #[allow(dead_code)]
     win_glow_texture: Texture,
-    // start_time: std::time::Instant, // Removed
+    #[allow(dead_code)]
+    city_normal_texture: Texture,
+    #[allow(dead_code)]
+    city_depth_texture: Texture,
 
     // Egui
     egui_platform: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
     egui_context: egui::Context,
+
+    // State variables
     time_val: f32, // 0..24
     sunrise_val: f32,
     sunset_val: f32,
     emission_strength: f32,
     bloom_strength: f32,
-    flicker_trigger: bool, // Egui uses bool, convert to u32 for shader
+    flicker_trigger: bool,
+    weather_type: u32,
+    weather_intensity: f32,
+    wind_speed: f32,
+
+    // Animation
+    start_time: std::time::Instant,
 }
 
 impl State {
@@ -55,12 +71,7 @@ impl State {
 
         // # Safety
         // The surface needs to live as long as the window that created it.
-        // State owns the window so this should be safe.
-        // wait, State doesn't own the window in this signature, but main does.
-        // We'll use unsafe for now or use the 'window lifetime if needed but 'static is easier for this demo
-        // provided we manage lifetimes correctly in main.
-        // Actually winit 0.29 + wgpu 0.19 allows create_surface to be safe with Arc<Window> usually but let's stick to simple handling.
-        // We will make the surface 'static by using unsafe for now to simplify cross-platform logic later or just assume main keeps window alive.
+        // We will make the surface 'static by using unsafe for now.
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::from_window(&window).unwrap())
         }
@@ -124,13 +135,19 @@ impl State {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
 
         // Uniforms
-        let time_val = 12.0; // Start at Noon
+        let time_val = 12.0;
         let sunrise_val = 6.0;
         let sunset_val = 18.0;
 
         let emission_strength = 0.5;
         let bloom_strength = 0.3;
         let flicker_trigger = false;
+
+        // Weather defaults
+        let weather_type = 0; // Clear
+        let weather_intensity = 0.0;
+        let wind_speed = 0.2;
+        let animation_time = 0.0;
 
         let time_uniform = TimeUniform {
             time: time_val,
@@ -139,6 +156,10 @@ impl State {
             emission_strength,
             bloom_strength,
             flicker_trigger: 0,
+            weather_type,
+            weather_intensity,
+            wind_speed,
+            animation_time,
             padding: 0.0,
             padding2: 0.0,
         };
@@ -164,9 +185,17 @@ impl State {
         let street_lights_texture =
             Texture::from_bytes(&device, &queue, street_lights_bytes, "street_lights.png").unwrap();
 
+        let city_normal_bytes = include_bytes!("../assets/city_normal.png");
+        let city_normal_texture =
+            Texture::from_bytes(&device, &queue, city_normal_bytes, "city_normal.png").unwrap();
+
+        let city_depth_bytes = include_bytes!("../assets/city_depth.png");
+        let city_depth_texture =
+            Texture::from_bytes(&device, &queue, city_depth_bytes, "city_depth.png").unwrap();
+
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             entries: &[
-                // Time Uniform
+                // 0: Time Uniform
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::VERTEX,
@@ -177,7 +206,7 @@ impl State {
                     },
                     count: None,
                 },
-                // City Texture
+                // 1: City Texture
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -188,14 +217,14 @@ impl State {
                     },
                     count: None,
                 },
-                // City Sampler
+                // 2: City Sampler
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                // Window Data Texture
+                // 3: Window Data Texture
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -206,7 +235,7 @@ impl State {
                     },
                     count: None,
                 },
-                // Window Glow Texture
+                // 4: Window Glow Texture
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -217,16 +246,38 @@ impl State {
                     },
                     count: None,
                 },
-                // Window Sampler (Shared)
+                // 5: Window Sampler (Shared)
                 wgpu::BindGroupLayoutEntry {
                     binding: 5,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                // Streetlights Texture
+                // 6: Streetlights Texture
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                // 7: City Normal Texture
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
+                // 8: City Depth Texture
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         multisampled: false,
@@ -264,11 +315,19 @@ impl State {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&win_lights_texture.sampler), // Clean reuse
+                    resource: wgpu::BindingResource::Sampler(&win_lights_texture.sampler),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
                     resource: wgpu::BindingResource::TextureView(&street_lights_texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&city_normal_texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::TextureView(&city_depth_texture.view),
                 },
             ],
             label: Some("time_bind_group"),
@@ -330,7 +389,10 @@ impl State {
             win_lights_texture,
             #[allow(unused)]
             win_glow_texture,
-            // start_time: std::time::Instant::now(),
+            #[allow(unused)]
+            city_normal_texture,
+            #[allow(unused)]
+            city_depth_texture,
             egui_platform,
             egui_renderer,
             egui_context,
@@ -340,6 +402,10 @@ impl State {
             emission_strength,
             bloom_strength,
             flicker_trigger,
+            weather_type,
+            weather_intensity,
+            wind_speed,
+            start_time: std::time::Instant::now(),
         }
     }
 
@@ -361,8 +427,7 @@ impl State {
     }
 
     pub fn update(&mut self) {
-        // We now update time in render based on slider, or just keep it simple.
-        // Let's rely on the slider value which we update in render() (UI logic).
+        let anim_time = self.start_time.elapsed().as_secs_f32();
 
         let time_uniform = TimeUniform {
             time: self.time_val,
@@ -371,6 +436,10 @@ impl State {
             emission_strength: self.emission_strength,
             bloom_strength: self.bloom_strength,
             flicker_trigger: if self.flicker_trigger { 1 } else { 0 },
+            weather_type: self.weather_type,
+            weather_intensity: self.weather_intensity,
+            wind_speed: self.wind_speed,
+            animation_time: anim_time,
             padding: 0.0,
             padding2: 0.0,
         };
@@ -430,6 +499,9 @@ impl State {
                 self.sunset_val = 18.0;
                 self.emission_strength = 0.5;
                 self.bloom_strength = 0.3;
+                self.weather_type = 0;
+                self.weather_intensity = 0.0;
+                self.wind_speed = 0.2;
             }
 
             ui.separator();
@@ -437,12 +509,21 @@ impl State {
             ui.add(egui::Slider::new(&mut self.emission_strength, 0.0..=20.0).text("Emission Str"));
             ui.add(egui::Slider::new(&mut self.bloom_strength, 0.0..=5.0).text("Bloom Str"));
 
-            // Momentary button for trigger
             if ui.button("Trigger Flicker").clicked() {
                 self.flicker_trigger = true;
             } else {
                 self.flicker_trigger = false;
             }
+
+            ui.separator();
+            ui.label("Weather Control");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.weather_type, 0, "Clear");
+                ui.radio_value(&mut self.weather_type, 1, "Rain");
+                ui.radio_value(&mut self.weather_type, 2, "Snow");
+            });
+            ui.add(egui::Slider::new(&mut self.weather_intensity, 0.0..=1.0).text("Intensity"));
+            ui.add(egui::Slider::new(&mut self.wind_speed, 0.0..=2.0).text("Wind Speed"));
         });
 
         let full_output = self.egui_context.end_frame();
