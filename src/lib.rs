@@ -26,7 +26,7 @@ pub struct State {
     #[allow(dead_code)]
     city_texture: Texture,
     #[allow(dead_code)]
-    win_data_texture: Texture,
+    win_lights_texture: Texture,
     #[allow(dead_code)]
     win_glow_texture: Texture,
     // start_time: std::time::Instant, // Removed
@@ -128,8 +128,8 @@ impl State {
         let sunrise_val = 6.0;
         let sunset_val = 18.0;
 
-        let emission_strength = 3.0;
-        let bloom_strength = 1.0;
+        let emission_strength = 0.5;
+        let bloom_strength = 0.3;
         let flicker_trigger = false;
 
         let time_uniform = TimeUniform {
@@ -152,9 +152,9 @@ impl State {
         let city_bytes = include_bytes!("../assets/city.png");
         let city_texture = Texture::from_bytes(&device, &queue, city_bytes, "city.png").unwrap();
 
-        let win_data_bytes = include_bytes!("../assets/windows_data.png");
-        let win_data_texture =
-            Texture::from_bytes(&device, &queue, win_data_bytes, "windows_data.png").unwrap();
+        let win_lights_bytes = include_bytes!("../assets/window_lights.png");
+        let win_lights_texture =
+            Texture::from_bytes(&device, &queue, win_lights_bytes, "window_lights.png").unwrap();
 
         let win_glow_bytes = include_bytes!("../assets/windows_glow.png");
         let win_glow_texture =
@@ -256,7 +256,7 @@ impl State {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&win_data_texture.view),
+                    resource: wgpu::BindingResource::TextureView(&win_lights_texture.view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -264,7 +264,7 @@ impl State {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::Sampler(&win_data_texture.sampler), // Clean reuse
+                    resource: wgpu::BindingResource::Sampler(&win_lights_texture.sampler), // Clean reuse
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -327,7 +327,7 @@ impl State {
             time_bind_group,
             city_texture,
             #[allow(unused)]
-            win_data_texture,
+            win_lights_texture,
             #[allow(unused)]
             win_glow_texture,
             // start_time: std::time::Instant::now(),
@@ -428,8 +428,8 @@ impl State {
             if ui.button("Reset defaults").clicked() {
                 self.sunrise_val = 6.0;
                 self.sunset_val = 18.0;
-                self.emission_strength = 3.0;
-                self.bloom_strength = 1.0;
+                self.emission_strength = 0.5;
+                self.bloom_strength = 0.3;
             }
 
             ui.separator();
