@@ -23,7 +23,13 @@ struct TimeUniform {
     rain_density_far: f32,
     rain_splash_prob: f32,
     street_light_intensity: f32,
-    padding: f32,
+    snow_speed: f32,
+    snow_scale: f32,
+    snow_density: f32,
+    fog_density: f32,
+    pad1: f32,
+    pad2: f32,
+    pad3: f32,
 };
 
 @group(0) @binding(0)
@@ -54,6 +60,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.uv = vec2<f32>(uv.x, 1.0 - uv.y); 
     return out;
 }
+
 
 // --- Random Utilities ---
 
@@ -320,20 +327,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // --- Weather Particles (UPDATED) ---
     var weather_color = vec4<f32>(0.0);
     
+    // Shared Lighting for Weather (Rain & Snow)
+    let w_ambient = vec3<f32>(0.15) + vec3<f32>(0.6) * cycle; 
+    
+    // Boosted light contribution for better visibility - ONLY AT NIGHT
+    // We use night_strength to ensure this doesn't glow during the day.
+    let w_lights = (win_color * 8.0 + (sl_color.rgb * sl_mask * u_time.street_light_intensity * 3.0)) * night_strength;
+    let w_illumination = w_ambient + w_lights;
+    
+    // Calculate visibility boost based on light intensity
+    let w_light_intensity = length(w_lights);
+    let w_vis_boost = 1.0 + w_light_intensity * 0.5;
+    
     if (weather_type == 1u) { // Rain
-        let rain_ambient = vec3<f32>(0.15) + vec3<f32>(0.6) * cycle; 
-        
-        // Boosted light contribution for better visibility - ONLY AT NIGHT
-        // We use night_strength to ensure this doesn't glow during the day.
-        // Also respect street_light_intensity (default was 2.0 -> 6.0 calc. Ratio 3.0)
-        let rain_lights = (win_color * 8.0 + (sl_color.rgb * sl_mask * u_time.street_light_intensity * 3.0)) * night_strength;
-        let rain_illumination = rain_ambient + rain_lights;
-        
-        // Calculate visibility boost based on light intensity
-        // If it's bright (under light), make it more opaque
-        let light_intensity = length(rain_lights);
-        let vis_boost = 1.0 + light_intensity * 0.5;
-
+    
         // --- 1. Rain Splashes (Stochastic & Linked) ---
         // Only show splashes on upward facing surfaces
         if (up_factor > 0.6 && city_color.a > 0.1) {
@@ -349,10 +356,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let ripples = max(r1, r2);
             
             let ripple_brightness = ripples * intensity * 1.2;
-            let splash_col = vec3<f32>(0.8, 0.9, 1.0) * rain_illumination;
+            let splash_col = vec3<f32>(0.8, 0.9, 1.0) * w_illumination;
             
             // Apply visibility boost to splash opacity
-            weather_color += vec4<f32>(splash_col, ripple_brightness * vis_boost);
+            weather_color += vec4<f32>(splash_col, ripple_brightness * w_vis_boost);
         }
         
         // --- 2. Falling Rain Streaks (Slow/Parallax) ---
@@ -370,7 +377,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let depth_diff = layer_depth - depth_val;
             
             // Optimization: Skip if fully occluded
-            // Re-enabled
             if (depth_diff < -0.05) {
                 continue;
             }
@@ -379,8 +385,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let depth_vis = smoothstep(-0.05, 0.05, depth_diff);
             
             // Tuning: Interpolate scale between near/far based on layer
-            // Layer 0 = Near, Layer 3 = Far
-            // mix(near_scale, far_scale, layer / 3.0)
             let scale_mix = layer_f * 0.333;
             let layer_scale = mix(u_time.rain_scale_near, u_time.rain_scale_far, scale_mix);
             
@@ -389,8 +393,6 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let layer_offset = layer_f * 57.1;
             
             // Rain parameters
-            // Density boost: Base 140. Add extra multiplier for far layers.
-            // density_factor changes for far layers (layer_f > 0)
             let density_mult = 1.0 + layer_f * (u_time.rain_density_far - 1.0) * 0.333;
             let num_columns = 140.0 * layer_scale * density_mult;
             
@@ -427,46 +429,64 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 let streak = in_streak_x * in_streak_y;
                 
                 if (streak > 0.01) {
-                    let rain_col = vec3<f32>(0.75, 0.85, 1.0) * rain_illumination;
+                    let rain_col = vec3<f32>(0.75, 0.85, 1.0) * w_illumination;
                     // Apply depth visibility & light boost
-                    weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity * depth_vis * vis_boost);
+                    weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity * depth_vis * w_vis_boost);
                 }
             }
         }
         
     } else if (weather_type == 2u) { // Snow
-        let snow_zoom = 40.0; 
-        let snow_speed = 1.5;
-        let uv_snow = in.uv;
+        let snow_base_scale = 30.0 / u_time.snow_scale; 
+        let snow_uv = in.uv;
         
-        for (var i = 0; i < 3; i++) {
+        // 4 Layers for depth
+        for (var i = 0; i < 4; i++) {
             let layer_f = f32(i);
-            let layer_zoom = snow_zoom * (0.5 + layer_f * 0.5); 
-            let layer_speed = snow_speed * (0.8 + layer_f * 0.3);
             
-            let sway = sin(anim_t * (1.0 + layer_f * 0.3) + uv_snow.y * 8.0 + layer_f * 2.0) * 0.15;
-            let slant = wind * 0.15 + sway;
+            // Layer Depth: 0=Close (0.9), 3=Far (0.3)
+            let layer_depth = 0.9 - layer_f * 0.2;
             
-            let snow_pos = vec2<f32>(
-                uv_snow.x * layer_zoom + slant * layer_zoom * 0.5 + layer_f * 17.3,
-                uv_snow.y * layer_zoom - anim_t * layer_speed 
-            );
+            // Occlusion Check
+            let depth_diff = layer_depth - depth_val;
+            if (depth_diff < -0.05) { continue; }
+            let depth_vis = smoothstep(-0.05, 0.05, depth_diff);
             
-            let s = noise(snow_pos);
-            let threshold = 0.92 - (intensity * 0.08);
+            // Layer Params
+            let layer_scale = snow_base_scale * (0.6 + layer_f * 0.4); 
+            // Far layers move slower visually (parallax) but base speed is slow
+            let layer_speed = (1.5 + layer_f * 0.5) * u_time.snow_speed; 
             
-            if (s > threshold) {
-                let cell_pos = fract(snow_pos);
-                let dist_to_center = length(cell_pos - vec2<f32>(0.5));
-                let flake_shape = smoothstep(0.3, 0.1, dist_to_center);
-                let flake_val = smoothstep(threshold, 1.0, s) * flake_shape;
+            // Sway (Sinusoidal)
+            // Different frequency/phase per layer
+            let sway = sin(anim_t * (0.5 + layer_f * 0.2) + snow_uv.y * (4.0 + layer_f) + layer_f * 13.0) * 0.2;
+            let wind_offset = wind * 0.2 + sway;
+            
+            // Position
+            let p_x = snow_uv.x * layer_scale + wind_offset + layer_f * 17.3;
+            let p_y = snow_uv.y * layer_scale - anim_t * layer_speed;
+            
+            let p = vec2<f32>(p_x, p_y);
+            let cell = floor(p);
+            
+            // Noise/Random for flake
+            let n = noise(p);
+            let threshold = 0.93 - (intensity * 0.07 * u_time.snow_density); 
+            
+            if (n > threshold) {
+                let local_uv = fract(p);
+                let center_dist = length(local_uv - vec2<f32>(0.5));
                 
-                let layer_depth = layer_f / 2.0; 
-                let snow_visibility = smoothstep(0.8 - layer_depth * 0.3, 0.3, depth_val);
+                // Soft round flake
+                let flake = smoothstep(0.4, 0.1, center_dist);
+                let alpha = smoothstep(threshold, 1.0, n) * flake;
                 
-                if (city_color.a < 0.5 || depth_val < (0.7 - layer_depth * 0.2)) {
-                    let brightness = 0.8 + layer_f * 0.1; 
-                    weather_color += vec4<f32>(brightness, brightness, 1.0, flake_val * 0.4 * intensity * snow_visibility);
+                if (alpha > 0.01) {
+                    let snow_col = vec3<f32>(0.95, 0.98, 1.0) * w_illumination;
+                    // Brightness varies slightly by layer
+                    let layer_brightness = 1.0 - layer_f * 0.1;
+                    
+                    weather_color += vec4<f32>(snow_col * layer_brightness, alpha * intensity * depth_vis * w_vis_boost);
                 }
             }
         }
@@ -474,16 +494,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     
     final_color = mix(final_color, weather_color.rgb, weather_color.a);
     
-    // Depth Fog
-    if (weather_type != 0u) {
-        var fog_strength = 0.5; 
-        if (weather_type == 1u) {
-            fog_strength = 0.25; 
-        }
-        let fog_factor = (1.0 - depth_val) * intensity * fog_strength; 
-        if (city_color.a > 0.0) {
-             final_color = mix(final_color, sky_color, fog_factor);
-        }
+    // Depth Fog (Standalone)
+    let fog_base = u_time.fog_density;
+    // Optional: Add extra fog from weather intensity if desired, or just trust the manual slider + base weather fog?
+    // User asked to make it standalone. Let's make it additive? 
+    // "fog can happen without snow or rain" -> So base fog is u_time.fog_density.
+    // If raining, maybe we want more? 
+    // Let's just use fog_density primarily as requested.
+    
+    let fog_dist_factor = (1.0 - depth_val); // 0 near, 1 far
+    let fog_factor = clamp(fog_dist_factor * fog_base, 0.0, 1.0);
+    
+    if (city_color.a > 0.0 && fog_factor > 0.0) {
+         final_color = mix(final_color, sky_color, fog_factor);
     }
     
     // Post-process bloom

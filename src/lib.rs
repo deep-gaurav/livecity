@@ -20,7 +20,13 @@ struct TimeUniform {
     rain_density_far: f32,       // Density multiplier for far dist
     rain_splash_prob: f32,       // Probability of splashes
     street_light_intensity: f32, // Intensity of street lights
-    _padding: u32,
+    snow_speed: f32,
+    snow_scale: f32,
+    snow_density: f32,
+    fog_density: f32,
+    _pad1: u32,
+    _pad2: u32,
+    _pad3: u32,
 }
 
 pub struct State {
@@ -66,6 +72,13 @@ pub struct State {
     rain_splash_prob: f32,
 
     street_light_intensity: f32,
+
+    // Snow Tuning
+    snow_speed: f32,
+    snow_scale: f32,
+    snow_density: f32,
+
+    fog_density: f32,
 
     // Animation
     start_time: std::time::Instant,
@@ -167,6 +180,12 @@ impl State {
         let rain_splash_prob = 0.2;
         let street_light_intensity = 0.7;
 
+        let snow_speed = 2.6;
+        let snow_scale = 1.0;
+        let snow_density = 1.4;
+
+        let fog_density = 0.5;
+
         let time_uniform = TimeUniform {
             time: time_val,
             sunrise: sunrise_val,
@@ -183,7 +202,13 @@ impl State {
             rain_density_far,
             rain_splash_prob,
             street_light_intensity,
-            _padding: 0,
+            snow_speed,
+            snow_scale,
+            snow_density,
+            fog_density,
+            _pad1: 0,
+            _pad2: 0,
+            _pad3: 0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Time Buffer"),
@@ -433,6 +458,10 @@ impl State {
             rain_density_far,
             rain_splash_prob,
             street_light_intensity,
+            snow_speed,
+            snow_scale,
+            snow_density,
+            fog_density,
         }
     }
 
@@ -472,7 +501,13 @@ impl State {
             rain_density_far: self.rain_density_far,
             rain_splash_prob: self.rain_splash_prob,
             street_light_intensity: self.street_light_intensity,
-            _padding: 0,
+            snow_speed: self.snow_speed,
+            snow_scale: self.snow_scale,
+            snow_density: self.snow_density,
+            fog_density: self.fog_density,
+            _pad1: 0,
+            _pad2: 0,
+            _pad3: 0,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
@@ -538,6 +573,10 @@ impl State {
                 self.rain_density_far = 5.0;
                 self.rain_splash_prob = 0.2;
                 self.street_light_intensity = 0.7;
+                self.snow_speed = 2.6;
+                self.snow_scale = 1.0;
+                self.snow_density = 1.4;
+                self.fog_density = 0.5;
             }
 
             ui.separator();
@@ -565,6 +604,7 @@ impl State {
             });
             ui.add(egui::Slider::new(&mut self.weather_intensity, 0.0..=1.0).text("Intensity"));
             ui.add(egui::Slider::new(&mut self.wind_speed, 0.0..=2.0).text("Wind Speed"));
+            ui.add(egui::Slider::new(&mut self.fog_density, 0.0..=1.0).text("Fog Density"));
 
             ui.separator();
             ui.label("Rain Fine-Tuning");
@@ -574,6 +614,12 @@ impl State {
             ui.add(egui::Slider::new(&mut self.rain_scale_far, 0.1..=2.0).text("Rain Size (Far)"));
             ui.add(egui::Slider::new(&mut self.rain_density_far, 1.0..=5.0).text("Far Density"));
             ui.add(egui::Slider::new(&mut self.rain_splash_prob, 0.0..=1.0).text("Splash Prob"));
+
+            ui.separator();
+            ui.label("Snow Fine-Tuning");
+            ui.add(egui::Slider::new(&mut self.snow_speed, 0.1..=5.0).text("Speed"));
+            ui.add(egui::Slider::new(&mut self.snow_scale, 0.1..=3.0).text("Size (Scale)"));
+            ui.add(egui::Slider::new(&mut self.snow_density, 0.1..=5.0).text("Density"));
         });
 
         let full_output = self.egui_context.end_frame();
