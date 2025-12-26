@@ -576,7 +576,7 @@ impl State {
                 self.snow_speed = 2.6;
                 self.snow_scale = 1.0;
                 self.snow_density = 1.4;
-                self.fog_density = 0.5;
+                self.fog_density = 0.0;
             }
 
             ui.separator();
