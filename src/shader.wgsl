@@ -262,7 +262,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Tint Logic
     let city_day_tint = vec3<f32>(1.0, 1.0, 1.0);
     let storm_tint = vec3<f32>(0.5, 0.5, 0.6);
-    let city_night_tint = vec3<f32>(0.02, 0.02, 0.04); 
+    let city_night_tint = vec3<f32>(0.015, 0.015, 0.03); // Darker and bluer night
     
     var target_day_tint = city_day_tint;
     if (weather_type != 0u) {
@@ -270,6 +270,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     
     var current_city_tint = mix(city_night_tint, target_day_tint, cycle);
+    
+    // Apply Sunset Tint to City
+    // Warm orange glow during sunset
+    let sunset_city_tint = vec3<f32>(1.3, 0.9, 0.7); 
+    if (sunset_strength > 0.0 && weather_type == 0u) { // Only in clear weather (or reduce intensity in rain)
+         // Multiply the current tint by the warm color
+         let sunset_mix = mix(vec3<f32>(1.0), sunset_city_tint, sunset_strength);
+         current_city_tint = current_city_tint * sunset_mix;
+    }
     
     // Apply wetness (darken)
     if (wetness > 0.0) {
