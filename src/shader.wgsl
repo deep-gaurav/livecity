@@ -311,8 +311,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     
     if (weather_type == 1u) { // Rain
         let rain_ambient = vec3<f32>(0.15) + vec3<f32>(0.6) * cycle; 
-        let rain_lights = win_color * 1.5 + (sl_color.rgb * sl_mask * 2.0);
+        
+        // Boosted light contribution for better visibility - ONLY AT NIGHT
+        // We use night_strength to ensure this doesn't glow during the day.
+        let rain_lights = (win_color * 8.0 + (sl_color.rgb * sl_mask * 6.0)) * night_strength;
         let rain_illumination = rain_ambient + rain_lights;
+        
+        // Calculate visibility boost based on light intensity
+        // If it's bright (under light), make it more opaque
+        let light_intensity = length(rain_lights);
+        let vis_boost = 1.0 + light_intensity * 0.5;
 
         // --- 1. Rain Splashes (Stochastic & Linked) ---
         // Only show splashes on upward facing surfaces
@@ -331,7 +339,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let ripple_brightness = ripples * intensity * 1.2;
             let splash_col = vec3<f32>(0.8, 0.9, 1.0) * rain_illumination;
             
-            weather_color += vec4<f32>(splash_col, ripple_brightness);
+            // Apply visibility boost to splash opacity
+            weather_color += vec4<f32>(splash_col, ripple_brightness * vis_boost);
         }
         
         // --- 2. Falling Rain Streaks (Slow/Parallax) ---
@@ -407,8 +416,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 
                 if (streak > 0.01) {
                     let rain_col = vec3<f32>(0.75, 0.85, 1.0) * rain_illumination;
-                    // Apply depth visibility
-                    weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity * depth_vis);
+                    // Apply depth visibility & light boost
+                    weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity * depth_vis * vis_boost);
                 }
             }
         }
