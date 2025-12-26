@@ -22,6 +22,8 @@ struct TimeUniform {
     rain_scale_far: f32,
     rain_density_far: f32,
     rain_splash_prob: f32,
+    street_light_intensity: f32,
+    padding: f32,
 };
 
 @group(0) @binding(0)
@@ -302,7 +304,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     
     if (night_strength > 0.0 && sl_mask > 0.0) {
         let sl_warmth = vec3<f32>(1.0, 0.9, 0.6); 
-        let sl_intensity = sl_mask * night_strength * 2.0; 
+        let sl_intensity = sl_mask * night_strength * u_time.street_light_intensity; 
         final_color += sl_color.rgb * sl_warmth * sl_intensity;
     }
     
@@ -314,7 +316,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         
         // Boosted light contribution for better visibility - ONLY AT NIGHT
         // We use night_strength to ensure this doesn't glow during the day.
-        let rain_lights = (win_color * 8.0 + (sl_color.rgb * sl_mask * 6.0)) * night_strength;
+        // Also respect street_light_intensity (default was 2.0 -> 6.0 calc. Ratio 3.0)
+        let rain_lights = (win_color * 8.0 + (sl_color.rgb * sl_mask * u_time.street_light_intensity * 3.0)) * night_strength;
         let rain_illumination = rain_ambient + rain_lights;
         
         // Calculate visibility boost based on light intensity

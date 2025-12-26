@@ -15,10 +15,12 @@ struct TimeUniform {
     wind_speed: f32,        // e.g. 0.5
     animation_time: f32,    // Continually increasing seconds
     // New parameters (Replacing padding)
-    rain_scale_near: f32,  // Scale for close drops
-    rain_scale_far: f32,   // Scale for far drops
-    rain_density_far: f32, // Density multiplier for far dist
-    rain_splash_prob: f32, // Probability of splashes
+    rain_scale_near: f32,        // Scale for close drops
+    rain_scale_far: f32,         // Scale for far drops
+    rain_density_far: f32,       // Density multiplier for far dist
+    rain_splash_prob: f32,       // Probability of splashes
+    street_light_intensity: f32, // Intensity of street lights
+    _padding: u32,
 }
 
 pub struct State {
@@ -62,6 +64,8 @@ pub struct State {
     rain_scale_far: f32,
     rain_density_far: f32,
     rain_splash_prob: f32,
+
+    street_light_intensity: f32,
 
     // Animation
     start_time: std::time::Instant,
@@ -161,6 +165,7 @@ impl State {
         let rain_scale_far = 1.5;
         let rain_density_far = 5.0;
         let rain_splash_prob = 0.2;
+        let street_light_intensity = 0.7;
 
         let time_uniform = TimeUniform {
             time: time_val,
@@ -177,6 +182,8 @@ impl State {
             rain_scale_far,
             rain_density_far,
             rain_splash_prob,
+            street_light_intensity,
+            _padding: 0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Time Buffer"),
@@ -425,6 +432,7 @@ impl State {
             rain_scale_far,
             rain_density_far,
             rain_splash_prob,
+            street_light_intensity,
         }
     }
 
@@ -463,6 +471,8 @@ impl State {
             rain_scale_far: self.rain_scale_far,
             rain_density_far: self.rain_density_far,
             rain_splash_prob: self.rain_splash_prob,
+            street_light_intensity: self.street_light_intensity,
+            _padding: 0,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
@@ -527,6 +537,7 @@ impl State {
                 self.rain_scale_far = 1.5;
                 self.rain_density_far = 5.0;
                 self.rain_splash_prob = 0.2;
+                self.street_light_intensity = 0.7;
             }
 
             ui.separator();
@@ -539,6 +550,11 @@ impl State {
             } else {
                 self.flicker_trigger = false;
             }
+
+            ui.add(
+                egui::Slider::new(&mut self.street_light_intensity, 0.0..=10.0)
+                    .text("Street Light Intensity"),
+            );
 
             ui.separator();
             ui.label("Weather Control");
