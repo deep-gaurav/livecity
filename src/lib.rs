@@ -14,9 +14,11 @@ struct TimeUniform {
     weather_intensity: f32, // 0.0..1.0
     wind_speed: f32,        // e.g. 0.5
     animation_time: f32,    // Continually increasing seconds
-    padding: f32,
-    padding2: f32,
-    // padding3 removed to match 48 bytes alignment
+    // New parameters (Replacing padding)
+    rain_scale_near: f32,  // Scale for close drops
+    rain_scale_far: f32,   // Scale for far drops
+    rain_density_far: f32, // Density multiplier for far dist
+    rain_splash_prob: f32, // Probability of splashes
 }
 
 pub struct State {
@@ -54,6 +56,12 @@ pub struct State {
     weather_type: u32,
     weather_intensity: f32,
     wind_speed: f32,
+
+    // Rain Tuning
+    rain_scale_near: f32,
+    rain_scale_far: f32,
+    rain_density_far: f32,
+    rain_splash_prob: f32,
 
     // Animation
     start_time: std::time::Instant,
@@ -149,6 +157,11 @@ impl State {
         let wind_speed = 0.2;
         let animation_time = 0.0;
 
+        let rain_scale_near = 1.8;
+        let rain_scale_far = 1.5;
+        let rain_density_far = 5.0;
+        let rain_splash_prob = 0.2;
+
         let time_uniform = TimeUniform {
             time: time_val,
             sunrise: sunrise_val,
@@ -160,8 +173,10 @@ impl State {
             weather_intensity,
             wind_speed,
             animation_time,
-            padding: 0.0,
-            padding2: 0.0,
+            rain_scale_near,
+            rain_scale_far,
+            rain_density_far,
+            rain_splash_prob,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Time Buffer"),
@@ -406,6 +421,10 @@ impl State {
             weather_intensity,
             wind_speed,
             start_time: std::time::Instant::now(),
+            rain_scale_near,
+            rain_scale_far,
+            rain_density_far,
+            rain_splash_prob,
         }
     }
 
@@ -440,8 +459,10 @@ impl State {
             weather_intensity: self.weather_intensity,
             wind_speed: self.wind_speed,
             animation_time: anim_time,
-            padding: 0.0,
-            padding2: 0.0,
+            rain_scale_near: self.rain_scale_near,
+            rain_scale_far: self.rain_scale_far,
+            rain_density_far: self.rain_density_far,
+            rain_splash_prob: self.rain_splash_prob,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
@@ -502,6 +523,10 @@ impl State {
                 self.weather_type = 0;
                 self.weather_intensity = 0.0;
                 self.wind_speed = 0.2;
+                self.rain_scale_near = 1.8;
+                self.rain_scale_far = 1.5;
+                self.rain_density_far = 5.0;
+                self.rain_splash_prob = 0.2;
             }
 
             ui.separator();
@@ -524,6 +549,15 @@ impl State {
             });
             ui.add(egui::Slider::new(&mut self.weather_intensity, 0.0..=1.0).text("Intensity"));
             ui.add(egui::Slider::new(&mut self.wind_speed, 0.0..=2.0).text("Wind Speed"));
+
+            ui.separator();
+            ui.label("Rain Fine-Tuning");
+            ui.add(
+                egui::Slider::new(&mut self.rain_scale_near, 0.1..=2.0).text("Rain Size (Near)"),
+            );
+            ui.add(egui::Slider::new(&mut self.rain_scale_far, 0.1..=2.0).text("Rain Size (Far)"));
+            ui.add(egui::Slider::new(&mut self.rain_density_far, 1.0..=5.0).text("Far Density"));
+            ui.add(egui::Slider::new(&mut self.rain_splash_prob, 0.0..=1.0).text("Splash Prob"));
         });
 
         let full_output = self.egui_context.end_frame();

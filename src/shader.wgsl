@@ -14,12 +14,14 @@ struct TimeUniform {
     emission_strength: f32,
     bloom_strength: f32,
     flicker_trigger: u32,
-    weather_type: u32, // 0=Clear, 1=Rain, 2=Snow
+    weather_type: u32,
     weather_intensity: f32,
     wind_speed: f32,
     animation_time: f32,
-    padding: f32,
-    padding2: f32,
+    rain_scale_near: f32,
+    rain_scale_far: f32,
+    rain_density_far: f32,
+    rain_splash_prob: f32,
 };
 
 @group(0) @binding(0)
@@ -146,7 +148,7 @@ fn rain_ripple_stochastic(uv: vec2<f32>, time: f32, depth: f32, intensity: f32) 
             let random_val = cell_rand_vec.x;
             
             // Probability check
-            let spawn_threshold = intensity * 0.15; 
+            let spawn_threshold = intensity * 0.15 * u_time.rain_splash_prob; 
             
             if (random_val <= spawn_threshold) {
                 // Random position
@@ -337,13 +339,40 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         for (var layer = 0; layer < 4; layer++) {
             let layer_f = f32(layer);
             
-            let layer_scale = 0.8 + layer_f * 0.4;
+            // Depth Integration: Assign virtual depth to layers
+            // Layer 0 is closest (High Depth), Layer 3 is farthest (Low Depth)
+            // 1.0=Near, 0.0=Far
+            let layer_depth = 0.9 - layer_f * 0.2;
+            
+            // Check occlusion
+            // If scene depth > layer depth, scene is closer -> occludes rain
+            let depth_diff = layer_depth - depth_val;
+            
+            // Optimization: Skip if fully occluded
+            // Re-enabled
+            if (depth_diff < -0.05) {
+                continue;
+            }
+            
+            // Soft fade at intersection to avoid hard cuts
+            let depth_vis = smoothstep(-0.05, 0.05, depth_diff);
+            
+            // Tuning: Interpolate scale between near/far based on layer
+            // Layer 0 = Near, Layer 3 = Far
+            // mix(near_scale, far_scale, layer / 3.0)
+            let scale_mix = layer_f * 0.333;
+            let layer_scale = mix(u_time.rain_scale_near, u_time.rain_scale_far, scale_mix);
+            
             let layer_speed = 15.0 + layer_f * 5.0;
             let layer_alpha = 0.06 - layer_f * 0.01; 
             let layer_offset = layer_f * 57.1;
             
             // Rain parameters
-            let num_columns = 120.0 * layer_scale;
+            // Density boost: Base 140. Add extra multiplier for far layers.
+            // density_factor changes for far layers (layer_f > 0)
+            let density_mult = 1.0 + layer_f * (u_time.rain_density_far - 1.0) * 0.333;
+            let num_columns = 140.0 * layer_scale * density_mult;
+            
             let streak_length = 0.1 / layer_scale;
             
             // Calculate column position
@@ -378,7 +407,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 
                 if (streak > 0.01) {
                     let rain_col = vec3<f32>(0.75, 0.85, 1.0) * rain_illumination;
-                    weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity);
+                    // Apply depth visibility
+                    weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity * depth_vis);
                 }
             }
         }
