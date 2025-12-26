@@ -1,6 +1,9 @@
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
+#[cfg(target_os = "android")]
+mod android;
+
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 struct TimeUniform {
@@ -29,6 +32,9 @@ struct TimeUniform {
     _pad3: u32,
 }
 
+#[cfg(target_os = "android")]
+use ndk::native_window::NativeWindow;
+
 pub struct State {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -50,9 +56,9 @@ pub struct State {
     city_depth_texture: Texture,
 
     // Egui
-    egui_platform: egui_winit::State,
-    egui_renderer: egui_wgpu::Renderer,
-    egui_context: egui::Context,
+    egui_platform: Option<egui_winit::State>,
+    egui_renderer: Option<egui_wgpu::Renderer>,
+    egui_context: Option<egui::Context>,
 
     // State variables
     time_val: f32, // 0..24
@@ -62,6 +68,9 @@ pub struct State {
     bloom_strength: f32,
     flicker_trigger: bool,
     weather_type: u32,
+
+    #[cfg(target_os = "android")]
+    pub android_window: Option<NativeWindow>,
     weather_intensity: f32,
     wind_speed: f32,
 
@@ -85,22 +94,14 @@ pub struct State {
 }
 
 impl State {
-    pub async fn new(window: &Window) -> Self {
-        let size = window.inner_size();
-
-        // The instance is a handle to our GPU
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
-            ..Default::default()
-        });
-
-        // # Safety
-        // The surface needs to live as long as the window that created it.
-        // We will make the surface 'static by using unsafe for now.
-        let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::from_window(&window).unwrap())
-        }
-        .unwrap();
+    pub async fn new(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        width: u32,
+        height: u32,
+        window: Option<&Window>,
+    ) -> Self {
+        let size = winit::dpi::PhysicalSize::new(width, height);
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -144,17 +145,21 @@ impl State {
         surface.configure(&device, &config);
 
         // Egui Setup
-        let egui_context = egui::Context::default();
-        let egui_viewport_id = egui_context.viewport_id();
-        let egui_platform = egui_winit::State::new(
-            egui_context.clone(),
-            egui_viewport_id,
-            &window,
-            Some(window.scale_factor() as f32),
-            None,
-        );
-
-        let egui_renderer = egui_wgpu::Renderer::new(&device, surface_format, None, 1);
+        let (egui_context, egui_platform, egui_renderer) = if let Some(window) = window {
+            let egui_context = egui::Context::default();
+            let egui_viewport_id = egui_context.viewport_id();
+            let egui_platform = egui_winit::State::new(
+                egui_context.clone(),
+                egui_viewport_id,
+                &window,
+                Some(window.scale_factor() as f32),
+                None,
+            );
+            let egui_renderer = egui_wgpu::Renderer::new(&device, surface_format, None, 1);
+            (Some(egui_context), Some(egui_platform), Some(egui_renderer))
+        } else {
+            (None, None, None)
+        };
 
         // Shader
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
@@ -462,6 +467,8 @@ impl State {
             snow_scale,
             snow_density,
             fog_density,
+            #[cfg(target_os = "android")]
+            android_window: None,
         }
     }
 
@@ -470,7 +477,9 @@ impl State {
         window: &winit::window::Window,
         event: &winit::event::WindowEvent,
     ) {
-        let _ = self.egui_platform.on_window_event(window, event);
+        if let Some(platform) = &mut self.egui_platform {
+            let _ = platform.on_window_event(window, event);
+        }
     }
 
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
@@ -513,7 +522,10 @@ impl State {
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
     }
 
-    pub fn render(&mut self, window: &winit::window::Window) -> Result<(), wgpu::SurfaceError> {
+    pub fn render(
+        &mut self,
+        window: Option<&winit::window::Window>,
+    ) -> Result<(), wgpu::SurfaceError> {
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
@@ -548,124 +560,136 @@ impl State {
         }
 
         // 2. Egui Render Pass
-        let raw_input = self.egui_platform.take_egui_input(&window);
-        self.egui_context.begin_frame(raw_input);
+        if let (Some(egui_platform), Some(egui_ctx), Some(egui_renderer), Some(window)) = (
+            &mut self.egui_platform,
+            &self.egui_context,
+            &mut self.egui_renderer,
+            window,
+        ) {
+            let raw_input = egui_platform.take_egui_input(&window);
+            egui_ctx.begin_frame(raw_input);
 
-        egui::Window::new("Debug").show(&self.egui_context, |ui| {
-            ui.label("Time Controls (0-24h)");
-            ui.add(egui::Slider::new(&mut self.time_val, 0.0..=24.0).text("Time"));
+            egui::Window::new("Debug").show(egui_ctx, |ui| {
+                ui.label("Time Controls (0-24h)");
+                ui.add(egui::Slider::new(&mut self.time_val, 0.0..=24.0).text("Time"));
 
-            ui.separator();
-            ui.label("Configuration");
-            ui.add(egui::Slider::new(&mut self.sunrise_val, 0.0..=12.0).text("Sunrise Hour"));
-            ui.add(egui::Slider::new(&mut self.sunset_val, 12.0..=24.0).text("Sunset Hour"));
+                ui.separator();
+                ui.label("Configuration");
+                ui.add(egui::Slider::new(&mut self.sunrise_val, 0.0..=12.0).text("Sunrise Hour"));
+                ui.add(egui::Slider::new(&mut self.sunset_val, 12.0..=24.0).text("Sunset Hour"));
 
-            if ui.button("Reset defaults").clicked() {
-                self.sunrise_val = 6.0;
-                self.sunset_val = 18.0;
-                self.emission_strength = 0.5;
-                self.bloom_strength = 0.3;
-                self.weather_type = 0;
-                self.weather_intensity = 0.0;
-                self.wind_speed = 0.2;
-                self.rain_scale_near = 1.8;
-                self.rain_scale_far = 1.5;
-                self.rain_density_far = 5.0;
-                self.rain_splash_prob = 0.2;
-                self.street_light_intensity = 0.7;
-                self.snow_speed = 2.6;
-                self.snow_scale = 1.0;
-                self.snow_density = 1.4;
-                self.fog_density = 0.0;
-            }
+                if ui.button("Reset defaults").clicked() {
+                    self.sunrise_val = 6.0;
+                    self.sunset_val = 18.0;
+                    self.emission_strength = 0.5;
+                    self.bloom_strength = 0.3;
+                    self.weather_type = 0;
+                    self.weather_intensity = 0.0;
+                    self.wind_speed = 0.2;
+                    self.rain_scale_near = 1.8;
+                    self.rain_scale_far = 1.5;
+                    self.rain_density_far = 5.0;
+                    self.rain_splash_prob = 0.2;
+                    self.street_light_intensity = 0.7;
+                    self.snow_speed = 2.6;
+                    self.snow_scale = 1.0;
+                    self.snow_density = 1.4;
+                    self.fog_density = 0.0;
+                }
 
-            ui.separator();
-            ui.label("Window Effects");
-            ui.add(egui::Slider::new(&mut self.emission_strength, 0.0..=20.0).text("Emission Str"));
-            ui.add(egui::Slider::new(&mut self.bloom_strength, 0.0..=5.0).text("Bloom Str"));
+                ui.separator();
+                ui.label("Window Effects");
+                ui.add(
+                    egui::Slider::new(&mut self.emission_strength, 0.0..=20.0).text("Emission Str"),
+                );
+                ui.add(egui::Slider::new(&mut self.bloom_strength, 0.0..=5.0).text("Bloom Str"));
 
-            if ui.button("Trigger Flicker").clicked() {
-                self.flicker_trigger = true;
-            } else {
-                self.flicker_trigger = false;
-            }
+                if ui.button("Trigger Flicker").clicked() {
+                    self.flicker_trigger = true;
+                } else {
+                    self.flicker_trigger = false;
+                }
 
-            ui.add(
-                egui::Slider::new(&mut self.street_light_intensity, 0.0..=10.0)
-                    .text("Street Light Intensity"),
-            );
+                ui.add(
+                    egui::Slider::new(&mut self.street_light_intensity, 0.0..=10.0)
+                        .text("Street Light Intensity"),
+                );
 
-            ui.separator();
-            ui.label("Weather Control");
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.weather_type, 0, "Clear");
-                ui.radio_value(&mut self.weather_type, 1, "Rain");
-                ui.radio_value(&mut self.weather_type, 2, "Snow");
-            });
-            ui.add(egui::Slider::new(&mut self.weather_intensity, 0.0..=1.0).text("Intensity"));
-            ui.add(egui::Slider::new(&mut self.wind_speed, 0.0..=2.0).text("Wind Speed"));
-            ui.add(egui::Slider::new(&mut self.fog_density, 0.0..=1.0).text("Fog Density"));
+                ui.separator();
+                ui.label("Weather Control");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.weather_type, 0, "Clear");
+                    ui.radio_value(&mut self.weather_type, 1, "Rain");
+                    ui.radio_value(&mut self.weather_type, 2, "Snow");
+                });
+                ui.add(egui::Slider::new(&mut self.weather_intensity, 0.0..=1.0).text("Intensity"));
+                ui.add(egui::Slider::new(&mut self.wind_speed, 0.0..=2.0).text("Wind Speed"));
+                ui.add(egui::Slider::new(&mut self.fog_density, 0.0..=1.0).text("Fog Density"));
 
-            ui.separator();
-            ui.label("Rain Fine-Tuning");
-            ui.add(
-                egui::Slider::new(&mut self.rain_scale_near, 0.1..=2.0).text("Rain Size (Near)"),
-            );
-            ui.add(egui::Slider::new(&mut self.rain_scale_far, 0.1..=2.0).text("Rain Size (Far)"));
-            ui.add(egui::Slider::new(&mut self.rain_density_far, 1.0..=5.0).text("Far Density"));
-            ui.add(egui::Slider::new(&mut self.rain_splash_prob, 0.0..=1.0).text("Splash Prob"));
+                ui.separator();
+                ui.label("Rain Fine-Tuning");
+                ui.add(
+                    egui::Slider::new(&mut self.rain_scale_near, 0.1..=2.0)
+                        .text("Rain Size (Near)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.rain_scale_far, 0.1..=2.0).text("Rain Size (Far)"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.rain_density_far, 1.0..=5.0).text("Far Density"),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.rain_splash_prob, 0.0..=1.0).text("Splash Prob"),
+                );
 
-            ui.separator();
-            ui.label("Snow Fine-Tuning");
-            ui.add(egui::Slider::new(&mut self.snow_speed, 0.1..=5.0).text("Speed"));
-            ui.add(egui::Slider::new(&mut self.snow_scale, 0.1..=3.0).text("Size (Scale)"));
-            ui.add(egui::Slider::new(&mut self.snow_density, 0.1..=5.0).text("Density"));
-        });
-
-        let full_output = self.egui_context.end_frame();
-        let paint_jobs = self
-            .egui_context
-            .tessellate(full_output.shapes, self.egui_context.pixels_per_point());
-        let screen_descriptor = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.config.width, self.config.height],
-            pixels_per_point: self.egui_context.pixels_per_point(),
-        };
-
-        for (id, image_delta) in &full_output.textures_delta.set {
-            self.egui_renderer
-                .update_texture(&self.device, &self.queue, *id, image_delta);
-        }
-
-        self.egui_renderer.update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &paint_jobs,
-            &screen_descriptor,
-        );
-
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Egui Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load, // Load the scene we just drew
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
+                ui.separator();
+                ui.label("Snow Fine-Tuning");
+                ui.add(egui::Slider::new(&mut self.snow_speed, 0.1..=5.0).text("Speed"));
+                ui.add(egui::Slider::new(&mut self.snow_scale, 0.1..=3.0).text("Size (Scale)"));
+                ui.add(egui::Slider::new(&mut self.snow_density, 0.1..=5.0).text("Density"));
             });
 
-            self.egui_renderer
-                .render(&mut render_pass, &paint_jobs, &screen_descriptor);
-        }
+            let full_output = egui_ctx.end_frame();
+            let paint_jobs = egui_ctx.tessellate(full_output.shapes, egui_ctx.pixels_per_point());
+            let screen_descriptor = egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [self.config.width, self.config.height],
+                pixels_per_point: egui_ctx.pixels_per_point(),
+            };
 
-        for id in &full_output.textures_delta.free {
-            self.egui_renderer.free_texture(id);
+            for (id, image_delta) in &full_output.textures_delta.set {
+                egui_renderer.update_texture(&self.device, &self.queue, *id, image_delta);
+            }
+
+            egui_renderer.update_buffers(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &paint_jobs,
+                &screen_descriptor,
+            );
+
+            {
+                let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Egui Pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load, // Load the scene we just drew
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    occlusion_query_set: None,
+                    timestamp_writes: None,
+                });
+
+                egui_renderer.render(&mut render_pass, &paint_jobs, &screen_descriptor);
+            }
+
+            for id in &full_output.textures_delta.free {
+                egui_renderer.free_texture(id);
+            }
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));

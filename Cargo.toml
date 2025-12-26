@@ -20,3 +20,11 @@ egui-winit = "0.27"
 
 [dev-dependencies]
 naga = { version = "0.19", features = ["wgsl-in", "glsl-out"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+android_logger = "0.13"
+ndk = "0.9" # Helper for native window
+android-activity = { version = "0.5", features = ["native-activity"] }
+raw-window-handle = "0.6"
+
