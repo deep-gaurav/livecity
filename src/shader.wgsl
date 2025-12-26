@@ -51,19 +51,124 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     return out;
 }
 
-// Pseudo-random function
+// --- Random Utilities ---
+
+// Integer Hash (PCG-like) - completely avoids float precision/trig artifacts
+fn hash_u(v:vec2<u32>) -> f32 {
+    var p = v * 1664525u + 1013904223u;
+    p.x += p.y * 1664525u;
+    p.y += p.x * 1664525u;
+    p = p ^ (p >> vec2<u32>(16u, 16u));
+    p.x += p.y * 1664525u;
+    p.y += p.x * 1664525u;
+    p = p ^ (p >> vec2<u32>(16u, 16u));
+    return f32(p.x) * (1.0 / 4294967296.0); 
+}
+
+// Float hash for rain streaks
 fn hash(p: vec2<f32>) -> f32 {
-    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    var p2 = fract(p * vec2<f32>(443.897, 441.423));
+    p2 += dot(p2, p2.yx + 19.19);
+    return fract(p2.x * p2.y);
+}
+
+// Hash function returning vec2 for ripples
+fn hash22(p: vec2<f32>) -> vec2<f32> {
+    var p3 = fract(vec3<f32>(p.xyx) * vec3<f32>(.1031, .1030, .0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
 }
 
 fn noise(p: vec2<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i + vec2<f32>(0.0, 0.0)), 
-                   hash(i + vec2<f32>(1.0, 0.0)), u.x),
-               mix(hash(i + vec2<f32>(0.0, 1.0)), 
-                   hash(i + vec2<f32>(1.0, 1.0)), u.x), u.y);
+    
+    let i_u = vec2<u32>(vec2<i32>(i));
+    
+    return mix(mix(hash_u(i_u + vec2<u32>(0u, 0u)), 
+                   hash_u(i_u + vec2<u32>(1u, 0u)), u.x),
+               mix(hash_u(i_u + vec2<u32>(0u, 1u)), 
+                   hash_u(i_u + vec2<u32>(1u, 1u)), u.x), u.y);
+}
+
+// Integer Hash (PCG-like) - returning vec2<f32> for robust 2D noise
+fn hash_u2(v: vec2<u32>) -> vec2<f32> {
+    var p = v * 1664525u + 1013904223u;
+    p.x += p.y * 1664525u;
+    p.y += p.x * 1664525u;
+    p = p ^ (p >> vec2<u32>(16u, 16u));
+    p.x += p.y * 1664525u;
+    p.y += p.x * 1664525u;
+    p = p ^ (p >> vec2<u32>(16u, 16u));
+    return vec2<f32>(p) * (1.0 / 4294967296.0); 
+}
+
+// --- FINAL: Animated Stochatic Ripples ---
+// Uses Voronoi neighbor check + Rotated Grid + Integer Hash to eliminate all artifacts.
+fn rain_ripple_stochastic(uv: vec2<f32>, time: f32, depth: f32, intensity: f32) -> f32 {
+    // 1. Grid Setup
+    let safe_depth = max(depth, 0.1);
+    let scale = 40.0 / safe_depth; 
+    
+    // 2. BREAK ALIGNMENT: Rotate & Offset
+    let c = 0.866;
+    let s = 0.5;
+    let rot_uv = vec2<f32>(uv.x * c - uv.y * s, uv.x * s + uv.y * c);
+    let offset_uv = rot_uv + vec2<f32>(1234.56, 7890.12);
+    
+    let grid_uv = offset_uv * scale;
+    
+    let grid_id_i = vec2<i32>(floor(grid_uv));
+    let cell_uv = fract(grid_uv);
+    
+    // 3. Time Windows (Animated)
+    let ripple_speed = 3.0;
+    let time_val = time * ripple_speed;
+    let time_floor = floor(time_val);
+    let time_fract = fract(time_val);
+    
+    var total_splash = 0.0;
+    
+    // 4. Neighbor Check (3x3)
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let neighbor_offset = vec2<i32>(x, y);
+            let neighbor_id_i = grid_id_i + neighbor_offset;
+            let neighbor_id_u = vec2<u32>(neighbor_id_i); 
+            
+            // Hash for this neighbor cell + time bucket to randomize every cycle
+            // We use the time_floor to seed the random extraction
+            // Multiply time by large primes to separate cycles
+            let time_seed = vec2<u32>(u32(time_floor * 12.34), u32(time_floor * 7.13));
+            let cell_rand_vec = hash_u2(neighbor_id_u + time_seed);
+            
+            let random_val = cell_rand_vec.x;
+            
+            // Probability check
+            let spawn_threshold = intensity * 0.15; 
+            
+            if (random_val <= spawn_threshold) {
+                // Random position
+                let jitter = (cell_rand_vec - 0.5) * 0.8;
+                let center = vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5) + jitter;
+                
+                let d = length(cell_uv - center);
+                
+                // Animation
+                let life = time_fract; 
+                let radius = 0.45 * life;
+                let thickness = 0.1 * (1.0 - life);
+                
+                let ring = smoothstep(radius, radius - thickness, d) * smoothstep(radius - thickness * 2.0, radius - thickness, d);
+                let fade = smoothstep(1.0, 0.0, life);
+                
+                total_splash += ring * fade;
+            }
+        }
+    }
+    
+    return min(total_splash, 1.0);
 }
 
 @fragment
@@ -100,12 +205,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Sunset Glow
     let dist_sunrise = abs(t - sunrise);
     let dist_sunset = abs(t - sunset);
-    let glow_width = 2.5; 
+    let glow_width = 3.5; 
     let glow_sr = max(0.0, 1.0 - (dist_sunrise / glow_width));
     let glow_ss = max(0.0, 1.0 - (dist_sunset / glow_width));
-    let sunset_strength = pow(max(glow_sr, glow_ss), 2.0); 
+    let sunset_strength = pow(max(glow_sr, glow_ss), 1.5); 
 
-    // Adjust sky for weather (greyer/darker if raining/snowing)
+    // Adjust sky for weather
     var use_day_top = day_top;
     var use_day_bot = day_bot;
     
@@ -117,8 +222,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Sky Mix
     let base_top = mix(night_top, use_day_top, cycle);
     let base_bot = mix(night_bot, use_day_bot, cycle);
-    let current_top = mix(base_top, sunset_top, sunset_strength * (1.0 - intensity)); // Less sunset if stormy
-    let current_bot = mix(base_bot, sunset_bot, sunset_strength * (1.0 - intensity));
+    let current_top = mix(base_top, sunset_top * 1.5, sunset_strength * (1.0 - intensity)); 
+    let current_bot = mix(base_bot, sunset_bot * 1.3, sunset_strength * (1.0 - intensity));
     let sky_color = mix(current_bot, current_top, y);
 
     // City Texture
@@ -126,15 +231,15 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     
     // Normal & Depth
     let normal_sample = textureSample(t_city_normal, s_city, in.uv).rgb;
-    let up_factor = smoothstep(0.55, 0.8, normal_sample.g);
+    // Green=Up(Y-up world) check
+    let up_factor = smoothstep(0.55, 0.8, normal_sample.g) * smoothstep(0.1, 0.2, length(normal_sample));
     
-    let depth_val = textureSample(t_city_depth, s_city, in.uv).r; // 1.0=Near (Window), 0.0=Far
+    let depth_val = textureSample(t_city_depth, s_city, in.uv).r; // 1.0=Near, 0.0=Far
 
     // Accumulation Logic (Snow)
     var accumulated_snow = 0.0;
-    if (weather_type == 2u) { // Snow
+    if (weather_type == 2u) { 
         accumulated_snow = up_factor * intensity * 0.9;
-        
         let frost = noise(in.uv * 50.0);
         accumulated_snow += frost * 0.1 * intensity;
     }
@@ -145,14 +250,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         wetness = up_factor * intensity;
     }
     
-    // Window Lights Logic (Static Emission)
+    // Window Lights
     let win_lights_sample = textureSample(t_window_lights, s_windows, in.uv);
     let win_color = win_lights_sample.rgb;
     let win_mask = max(win_color.r, max(win_color.g, win_color.b));
     
-    // Day/Night tint for city
+    // Tint Logic
     let city_day_tint = vec3<f32>(1.0, 1.0, 1.0);
-    // Darker if stormy
     let storm_tint = vec3<f32>(0.5, 0.5, 0.6);
     let city_night_tint = vec3<f32>(0.02, 0.02, 0.04); 
     
@@ -168,13 +272,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         current_city_tint = current_city_tint * (1.0 - wetness * 0.5);
     }
     
-    // Apply tint to city texture
     var final_city_rgb = city_color.rgb * current_city_tint;
     
     // Apply Snow Overlay
     if (accumulated_snow > 0.0) {
         let snow_color = vec3<f32>(0.9, 0.95, 1.0);
-        // Only apply snow where alpha > 0
         if (city_color.a > 0.1) {
              let snow_night = snow_color * 0.15;
              let snow_val = mix(snow_night, snow_color, cycle);
@@ -183,9 +285,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // Window Emission
-    // Only visible at night/twilight
     let night_strength = 1.0 - smoothstep(0.1, 0.4, cycle);
-    
     var final_color = mix(sky_color, final_city_rgb, city_color.a);
 
     if (night_strength > 0.0 && win_mask > 0.01) {
@@ -204,69 +304,47 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         final_color += sl_color.rgb * sl_warmth * sl_intensity;
     }
     
-    // Create Weather Particles
-    // Use depth to determine if particles should be visible
-    // depth_val: 1.0 = Near/foreground, 0.0 = Far/background (sky)
+    // --- Weather Particles (UPDATED) ---
     var weather_color = vec4<f32>(0.0);
     
-    // Only draw particles where there's some depth (not pure sky)
-    // Particles appear "in the scene" based on depth layers
-    let particle_depth_threshold = 0.1; // Minimum depth for particles to appear
-    
     if (weather_type == 1u) { // Rain
-        // --- Rain Splashes on Ground/Roof (Horizontal surfaces) ---
-        // Use normal map to detect horizontal surfaces (high green = up-facing)
-        if (up_factor > 0.5 && city_color.a > 0.1) {
-            // Animated rain splashes
-            let splash_scale = 80.0;
-            let splash_pos = in.uv * splash_scale;
+        let rain_ambient = vec3<f32>(0.15) + vec3<f32>(0.6) * cycle; 
+        let rain_lights = win_color * 1.5 + (sl_color.rgb * sl_mask * 2.0);
+        let rain_illumination = rain_ambient + rain_lights;
+
+        // --- 1. Rain Splashes (Stochastic & Linked) ---
+        // Only show splashes on upward facing surfaces
+        if (up_factor > 0.6 && city_color.a > 0.1) {
             
-            // Multiple splash animations offset in time
-            for (var sp = 0; sp < 3; sp++) {
-                let sp_f = f32(sp);
-                let sp_offset = sp_f * 27.3;
-                let sp_time = anim_t * 3.0 + sp_f * 2.1;
-                
-                let splash_cell = floor(splash_pos + sp_offset);
-                let splash_rand = hash(splash_cell);
-                
-                // Splash timing - appears briefly then fades
-                let splash_phase = fract(sp_time * 0.5 + splash_rand * 10.0);
-                let splash_active = smoothstep(0.0, 0.1, splash_phase) * smoothstep(0.4, 0.1, splash_phase);
-                
-                if (splash_active > 0.1) {
-                    // Circular splash ripple
-                    let cell_uv = fract(splash_pos + sp_offset);
-                    let dist_center = length(cell_uv - vec2<f32>(0.5));
-                    let ripple_radius = splash_phase * 0.4;
-                    let ripple = smoothstep(ripple_radius + 0.05, ripple_radius, dist_center) 
-                               * smoothstep(ripple_radius - 0.08, ripple_radius - 0.02, dist_center);
-                    
-                    let splash_bright = ripple * splash_active * intensity * 0.3;
-                    weather_color += vec4<f32>(0.8, 0.85, 0.95, splash_bright);
-                }
-            }
+            // Pass intensity to control probability (link #1)
+            // Layer 1: Base
+            let r1 = rain_ripple_stochastic(in.uv, anim_t, depth_val, intensity);
             
-            // Puddle shimmer on horizontal surfaces
-            let puddle_noise = noise(in.uv * 200.0 + anim_t * vec2<f32>(0.5, 0.3));
-            let puddle_shimmer = puddle_noise * up_factor * intensity * 0.1;
-            weather_color += vec4<f32>(0.7, 0.8, 0.9, puddle_shimmer);
+            // Layer 2: Offset Time (half cycle) & Space
+            // Speed 3.0 => Period ~0.33s. Offset ~0.16s.
+            let r2 = rain_ripple_stochastic(in.uv + vec2<f32>(5.2, 1.3), anim_t + 0.166, depth_val, intensity);
+            
+            let ripples = max(r1, r2);
+            
+            let ripple_brightness = ripples * intensity * 1.2;
+            let splash_col = vec3<f32>(0.8, 0.9, 1.0) * rain_illumination;
+            
+            weather_color += vec4<f32>(splash_col, ripple_brightness);
         }
         
-        // --- Falling Rain Streaks ---
-        // Multiple layers of rain for parallax depth effect
-        for (var layer = 0; layer < 3; layer++) {
+        // --- 2. Falling Rain Streaks (Slow/Parallax) ---
+        // Increased layers to 4 for better depth
+        for (var layer = 0; layer < 4; layer++) {
             let layer_f = f32(layer);
             
-            // Each layer has different properties
-            let layer_scale = 1.0 + layer_f * 0.5;
-            let layer_speed = 12.0 + layer_f * 4.0;
-            let layer_alpha = 0.15 - layer_f * 0.03;
-            let layer_offset = layer_f * 31.7;
+            let layer_scale = 0.8 + layer_f * 0.4;
+            let layer_speed = 15.0 + layer_f * 5.0;
+            let layer_alpha = 0.06 - layer_f * 0.01; 
+            let layer_offset = layer_f * 57.1;
             
             // Rain parameters
-            let num_columns = 150.0 * layer_scale;
-            let streak_length = 0.08 / layer_scale;
+            let num_columns = 120.0 * layer_scale;
+            let streak_length = 0.1 / layer_scale;
             
             // Calculate column position
             let col_x = in.uv.x * num_columns + layer_offset;
@@ -276,77 +354,67 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             // Use hash for this column to determine if it has rain
             let col_rand = hash(vec2<f32>(col_id, layer_offset));
             
-            // Only some columns have rain (density based on intensity)
-            let rain_threshold = 1.0 - intensity * 0.7;
+            // Only some columns have rain, linked to intensity (link #2)
+            let rain_threshold = 1.0 - intensity * 0.5;
+            
             if (col_rand > rain_threshold) {
                 // Wind slant
                 let slant_offset = wind * 0.15 * in.uv.y;
                 
                 // Vertical position - falling down
-                let fall_speed = layer_speed * (0.8 + col_rand * 0.4);
-                let y_pos = in.uv.y - anim_t * fall_speed * 0.1 + col_rand * 10.0;
-                let y_mod = fract(y_pos * (3.0 + layer_f));
+                let fall_speed = layer_speed * (0.9 + col_rand * 0.2);
+                let y_pos = in.uv.y - anim_t * fall_speed * 0.1 + col_rand * 100.0;
+                let y_mod = fract(y_pos);
                 
-                // Streak shape: thin vertical line
-                let streak_width = 0.3 + col_rand * 0.2;
+                // Streak shape
+                let streak_width = 0.2 + col_rand * 0.3;
                 let x_dist = abs(col_fract - 0.5 - slant_offset);
-                let in_streak_x = smoothstep(streak_width * 0.5, streak_width * 0.3, x_dist);
+                let in_streak_x = smoothstep(streak_width * 0.5, streak_width * 0.2, x_dist);
                 
-                // Vertical extent of streak
-                let in_streak_y = smoothstep(0.0, 0.02, y_mod) * smoothstep(streak_length, streak_length * 0.5, y_mod);
+                // Vertical extent
+                let in_streak_y = smoothstep(0.0, 0.05, y_mod) * smoothstep(streak_length, streak_length * 0.8, y_mod);
                 
                 let streak = in_streak_x * in_streak_y;
                 
                 if (streak > 0.01) {
-                    // Rain color - slightly blue-white, brighter at night
-                    let brightness = 0.6 + (1.0 - cycle) * 0.3;
-                    let rain_col = vec3<f32>(0.7, 0.8, 0.95) * brightness;
-                    
+                    let rain_col = vec3<f32>(0.75, 0.85, 1.0) * rain_illumination;
                     weather_color += vec4<f32>(rain_col, streak * layer_alpha * intensity);
                 }
             }
         }
         
     } else if (weather_type == 2u) { // Snow
-        let snow_zoom = 40.0; // Finer snowflakes
+        let snow_zoom = 40.0; 
         let snow_speed = 1.5;
         let uv_snow = in.uv;
         
-        // Multiple layers of snow at different depths
         for (var i = 0; i < 3; i++) {
             let layer_f = f32(i);
-            let layer_zoom = snow_zoom * (0.5 + layer_f * 0.5); // Varying sizes
+            let layer_zoom = snow_zoom * (0.5 + layer_f * 0.5); 
             let layer_speed = snow_speed * (0.8 + layer_f * 0.3);
             
-            // Swaying effect varies per layer
             let sway = sin(anim_t * (1.0 + layer_f * 0.3) + uv_snow.y * 8.0 + layer_f * 2.0) * 0.15;
             let slant = wind * 0.15 + sway;
             
-            // FIXED: Subtract anim_t to make snow fall DOWN
             let snow_pos = vec2<f32>(
                 uv_snow.x * layer_zoom + slant * layer_zoom * 0.5 + layer_f * 17.3,
-                uv_snow.y * layer_zoom - anim_t * layer_speed // Negative = falling down
+                uv_snow.y * layer_zoom - anim_t * layer_speed 
             );
             
             let s = noise(snow_pos);
             let threshold = 0.92 - (intensity * 0.08);
             
             if (s > threshold) {
-                // Soft circular flakes
                 let cell_pos = fract(snow_pos);
                 let dist_to_center = length(cell_pos - vec2<f32>(0.5));
                 let flake_shape = smoothstep(0.3, 0.1, dist_to_center);
-                
                 let flake_val = smoothstep(threshold, 1.0, s) * flake_shape;
                 
-                // Depth-based: snow in foreground is occluded by buildings
-                // Layer 0 = far (background snow), Layer 2 = near (foreground snow)  
-                let layer_depth = layer_f / 2.0; // 0.0 to 1.0
+                let layer_depth = layer_f / 2.0; 
                 let snow_visibility = smoothstep(0.8 - layer_depth * 0.3, 0.3, depth_val);
                 
-                // Only add snow where it can be seen (sky or distant areas for far layers)
                 if (city_color.a < 0.5 || depth_val < (0.7 - layer_depth * 0.2)) {
-                    let brightness = 0.8 + layer_f * 0.1; // Far snow slightly dimmer
+                    let brightness = 0.8 + layer_f * 0.1; 
                     weather_color += vec4<f32>(brightness, brightness, 1.0, flake_val * 0.4 * intensity * snow_visibility);
                 }
             }
@@ -355,11 +423,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     
     final_color = mix(final_color, weather_color.rgb, weather_color.a);
     
-    // Depth Fog - reduced for rain to prevent washout
+    // Depth Fog
     if (weather_type != 0u) {
-        var fog_strength = 0.5; // Base fog
+        var fog_strength = 0.5; 
         if (weather_type == 1u) {
-            fog_strength = 0.25; // Less fog for rain
+            fog_strength = 0.25; 
         }
         let fog_factor = (1.0 - depth_val) * intensity * fog_strength; 
         if (city_color.a > 0.0) {
