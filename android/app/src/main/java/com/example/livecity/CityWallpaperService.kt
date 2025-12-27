@@ -30,7 +30,8 @@ class CityWallpaperService : WallpaperService() {
         private val native = LiveCityNative()
         private val prefs by lazy { androidx.preference.PreferenceManager.getDefaultSharedPreferences(applicationContext) }
         private val sensorManager by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
-        private val gyroSensor by lazy { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) }
+        // Use Accelerometer for tilt-based parallax
+        private val accSensor by lazy { sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) }
         
         private val drawRunnable = object : Runnable {
             override fun run() {
@@ -83,7 +84,7 @@ class CityWallpaperService : WallpaperService() {
             isVisible = visible
             if (visible) {
                 updateSettings()
-                sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
+                sensorManager.registerListener(this, accSensor, SensorManager.SENSOR_DELAY_GAME)
                 handler.post(drawRunnable)
             } else {
                 sensorManager.unregisterListener(this)
@@ -92,23 +93,16 @@ class CityWallpaperService : WallpaperService() {
         }
         
         override fun onSensorChanged(event: SensorEvent?) {
-            if (event?.sensor?.type == Sensor.TYPE_GYROSCOPE && rustStatePtr != 0L) {
-                // Pass Rotation speeds to Rust.
-                // Depending on orientation we might need to swap axes, but let's pass X/Y raw first.
-                // Parallax usually driven by rotation accumulation or just rate?
-                // User said "move it with gyro". Usually means tilt (Gravity/Rotation Vector) or Gyro rate.
-                // "move slightly" suggests rate or small tilt.
-                // Using Gyroscope gives angular velocity. 
-                // Let's integrate it in Rust or pass Rate? Rust shader adds to UV.
-                // If we pass Rate, it will just drift if we sum it, or jitter if we use it as offset.
-                // For simplified Parallax w/o complex integration, using Accelerometer/Gravity is closer to "Tilt".
-                // But user specifically said "Gyro".
-                // I'll pass the values and let Rust render loop integrate or use directly.
-                // Actually, for "Parallax" usually people mean looking around.
-                // Let's try passing the values directly.
-                // We'll scale them in Kotlin to send reasonable -1..1 range if possible, or just raw radians/s.
-                // Let's pass raw values.
-                native.updateGyro(rustStatePtr, event.values[0], event.values[1])
+            if (event?.sensor?.type == Sensor.TYPE_ACCELEROMETER && rustStatePtr != 0L) {
+                // Accelerometer returns m/s^2. Gravity is ~9.8.
+                // Tilt X (landscape) / Y (portrait).
+                // Normalize to approx -1.0..1.0 range.
+                // We limit to max 1.0 to avoid extreme skew if shaken.
+                val x = (event.values[0] / 9.8f).coerceIn(-1f, 1f)
+                val y = (event.values[1] / 9.8f).coerceIn(-1f, 1f)
+                
+                // Pass to Rust
+                native.updateGyro(rustStatePtr, x, y)
             }
         }
 

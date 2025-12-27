@@ -127,7 +127,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     // out.uv is now the "base" UV for the City (background).
     // We want to add Gyro offset to it.
     // Gyro moves the Background in the opposite direction of the tilt to create depth.
-    let parallax_strength = 0.05;
+    let parallax_strength = 0.02;
     out.uv += vec2<f32>(u_time.gyro_x, -u_time.gyro_y) * parallax_strength;
 
     // --- Frame UV Logic ---

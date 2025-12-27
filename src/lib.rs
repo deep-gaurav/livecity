@@ -84,6 +84,8 @@ pub struct State {
     frame_x: f32,
     gyro_x: f32,
     gyro_y: f32,
+    target_gyro_x: f32,
+    target_gyro_y: f32,
 
     // Rain Tuning
     rain_scale_near: f32,
@@ -506,6 +508,8 @@ impl State {
             frame_x: 0.0,
             gyro_x: 0.0,
             gyro_y: 0.0,
+            target_gyro_x: 0.0,
+            target_gyro_y: 0.0,
             #[cfg(target_os = "android")]
             android_window: None,
         }
@@ -533,6 +537,11 @@ impl State {
     pub fn update(&mut self) {
         // Animation updates can happen here, but we update uniforms in render()
         // to ensure the latest state (including time and resize) is used.
+
+        // Simple smoothing for Gyro
+        let smooth_factor = 0.1;
+        self.gyro_x += (self.target_gyro_x - self.gyro_x) * smooth_factor;
+        self.gyro_y += (self.target_gyro_y - self.gyro_y) * smooth_factor;
     }
 
     pub fn set_time_of_day(&mut self, time: f32) {
@@ -557,8 +566,8 @@ impl State {
     }
 
     pub fn update_gyro(&mut self, x: f32, y: f32) {
-        self.gyro_x = x;
-        self.gyro_y = y;
+        self.target_gyro_x = x;
+        self.target_gyro_y = y;
     }
 
     pub fn render(
