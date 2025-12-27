@@ -19,10 +19,15 @@ struct TimeUniform {
     weather_intensity: f32,
     wind_speed: f32,
     animation_time: f32,
-    rain_scale_near: f32,
-    rain_scale_far: f32,
-    rain_density_far: f32,
-    rain_splash_prob: f32,
+    // Rain Drops
+    drop_scale_near: f32,
+    drop_scale_far: f32,
+    drop_density: f32,
+    
+    // Rain Splashes
+    splash_scale_near: f32,
+    splash_scale_far: f32,
+    splash_prob: f32,
     street_light_intensity: f32,
     snow_speed: f32,
     snow_scale: f32,
@@ -242,9 +247,9 @@ fn rain_ripple_stochastic(uv: vec2<f32>, time: f32, depth: f32, intensity: f32) 
     let safe_depth = clamp(depth, 0.0, 1.0); // Depth 1=Near, 0=Far
     
     // Perspective Scaling:
-    // Near (1.0) -> rain_scale_near (e.g. 5.0 = Large features)
-    // Far (0.0) -> rain_scale_far (e.g. 60.0 = Small features)
-    let scale = mix(u_time.rain_scale_far, u_time.rain_scale_near, safe_depth);
+    // Near -> splash_scale_near
+    // Far -> splash_scale_far
+    let scale = mix(u_time.splash_scale_far, u_time.splash_scale_near, safe_depth);
     
     // 2. BREAK ALIGNMENT: Rotate & Offset
     let c = 0.866;
@@ -280,11 +285,7 @@ fn rain_ripple_stochastic(uv: vec2<f32>, time: f32, depth: f32, intensity: f32) 
             
             let random_val = cell_rand_vec.x;
             
-            // Probability check
-            // Density increases with distance (foreshortening)
-            // Near = 1.0, Far = rain_density_far (e.g. 5.0)
-            let density_factor = mix(u_time.rain_density_far, 1.0, safe_depth);
-            let spawn_threshold = intensity * 0.15 * u_time.rain_splash_prob * density_factor; 
+            let spawn_threshold = intensity * 0.15 * u_time.splash_prob; 
             
             if (random_val <= spawn_threshold) {
                 // Random position
@@ -513,14 +514,14 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             
             // Tuning: Interpolate scale between near/far based on layer
             let scale_mix = layer_f * 0.333;
-            let layer_scale = mix(u_time.rain_scale_near, u_time.rain_scale_far, scale_mix);
+            let layer_scale = mix(u_time.drop_scale_near, u_time.drop_scale_far, scale_mix);
             
             let layer_speed = 15.0 + layer_f * 5.0;
             let layer_alpha = 0.06 - layer_f * 0.01; 
             let layer_offset = layer_f * 57.1;
             
             // Rain parameters
-            let density_mult = 1.0 + layer_f * (u_time.rain_density_far - 1.0) * 0.333;
+            let density_mult = 1.0 + layer_f * (u_time.drop_density - 1.0) * 0.333;
             let num_columns = 140.0 * layer_scale * density_mult;
             
             let streak_length = 0.1 / layer_scale;

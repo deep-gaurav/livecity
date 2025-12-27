@@ -135,11 +135,15 @@ class CityWallpaperService : WallpaperService() {
                 val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
                 val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
 
-                val rainScaleNear = prefs.getFloat("pref_rain_scale_near", 2.0f)
-                val rainScaleFar = prefs.getFloat("pref_rain_scale_far", 30.0f)
-                val rainSplashProb = prefs.getFloat("pref_rain_splash_prob", 0.25f)
+                val dropScaleNear = prefs.getFloat("pref_drop_scale_near", 2.0f)
+                val dropScaleFar = prefs.getFloat("pref_drop_scale_far", 30.0f)
+                val dropDensity = prefs.getFloat("pref_drop_density", 3.0f)
                 
-                native.updateSettings(rustStatePtr, xOffset, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, rainScaleNear, rainScaleFar, rainSplashProb)
+                val splashScaleNear = prefs.getFloat("pref_splash_scale_near", 2.0f)
+                val splashScaleFar = prefs.getFloat("pref_splash_scale_far", 30.0f)
+                val splashProb = prefs.getFloat("pref_splash_prob", 0.25f)
+                
+                native.updateSettings(rustStatePtr, xOffset, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, dropScaleNear, dropScaleFar, dropDensity, splashScaleNear, splashScaleFar, splashProb)
             }
         }
         
@@ -154,11 +158,15 @@ class CityWallpaperService : WallpaperService() {
             val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
             val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
 
-            val rainScaleNear = prefs.getFloat("pref_rain_scale_near", 2.0f)
-            val rainScaleFar = prefs.getFloat("pref_rain_scale_far", 30.0f)
-            val rainSplashProb = prefs.getFloat("pref_rain_splash_prob", 0.25f)
+            val dropScaleNear = prefs.getFloat("pref_drop_scale_near", 2.0f)
+            val dropScaleFar = prefs.getFloat("pref_drop_scale_far", 30.0f)
+            val dropDensity = prefs.getFloat("pref_drop_density", 3.0f)
             
-            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, rainScaleNear, rainScaleFar, rainSplashProb)
+            val splashScaleNear = prefs.getFloat("pref_splash_scale_near", 2.0f)
+            val splashScaleFar = prefs.getFloat("pref_splash_scale_far", 30.0f)
+            val splashProb = prefs.getFloat("pref_splash_prob", 0.25f)
+            
+            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, dropScaleNear, dropScaleFar, dropDensity, splashScaleNear, splashScaleFar, splashProb)
         }
     }
 }

@@ -18,10 +18,12 @@ struct TimeUniform {
     wind_speed: f32,        // e.g. 0.5
     animation_time: f32,    // Continually increasing seconds
     // New parameters (Replacing padding)
-    rain_scale_near: f32,        // Scale for close drops
-    rain_scale_far: f32,         // Scale for far drops
-    rain_density_far: f32,       // Density multiplier for far dist
-    rain_splash_prob: f32,       // Probability of splashes
+    drop_scale_near: f32,
+    drop_scale_far: f32,
+    drop_density: f32,
+    splash_scale_near: f32,
+    splash_scale_far: f32,
+    splash_prob: f32,
     street_light_intensity: f32, // Intensity of street lights
     snow_speed: f32,
     snow_scale: f32,
@@ -91,11 +93,15 @@ pub struct State {
     target_gyro_x: f32,
     target_gyro_y: f32,
 
-    // Rain Tuning
-    rain_scale_near: f32,
-    rain_scale_far: f32,
-    rain_density_far: f32,
-    rain_splash_prob: f32,
+    // Rain Drops
+    drop_scale_near: f32,
+    drop_scale_far: f32,
+    drop_density: f32,
+
+    // Rain Splashes
+    splash_scale_near: f32,
+    splash_scale_far: f32,
+    splash_prob: f32,
 
     street_light_intensity: f32,
 
@@ -196,10 +202,15 @@ impl State {
         let wind_speed = 0.2;
         let animation_time = 0.0;
 
-        let rain_scale_near = 2.0;
-        let rain_scale_far = 30.0;
-        let rain_density_far = 3.0; // Keep this for now
-        let rain_splash_prob = 0.25;
+        // Rain defaults (Decoupled)
+        let drop_scale_near = 2.0;
+        let drop_scale_far = 1.0;
+        let drop_density = 3.0;
+
+        let splash_scale_near = 20.0;
+        let splash_scale_far = 205.0;
+        let splash_prob = 0.3;
+
         let street_light_intensity = 0.7;
 
         let snow_speed = 2.6;
@@ -220,10 +231,12 @@ impl State {
             weather_intensity,
             wind_speed,
             animation_time,
-            rain_scale_near,
-            rain_scale_far,
-            rain_density_far,
-            rain_splash_prob,
+            drop_scale_near,
+            drop_scale_far,
+            drop_density,
+            splash_scale_near,
+            splash_scale_far,
+            splash_prob,
             street_light_intensity,
             snow_speed,
             snow_scale,
@@ -501,10 +514,12 @@ impl State {
             weather_intensity,
             wind_speed,
             start_time: std::time::Instant::now(),
-            rain_scale_near,
-            rain_scale_far,
-            rain_density_far,
-            rain_splash_prob,
+            drop_scale_near,
+            drop_scale_far,
+            drop_density,
+            splash_scale_near,
+            splash_scale_far,
+            splash_prob,
             street_light_intensity,
             snow_speed,
             snow_scale,
@@ -564,9 +579,13 @@ impl State {
         fog_density: f32,
         frame_x: f32,
         city_x: f32,
-        rain_scale_near: f32,
-        rain_scale_far: f32,
-        rain_splash_prob: f32,
+        // New decoupled params
+        drop_scale_near: f32,
+        drop_scale_far: f32,
+        drop_density: f32,
+        splash_scale_near: f32,
+        splash_scale_far: f32,
+        splash_prob: f32,
     ) {
         self.align_x = align_x;
         self.weather_type = weather_type;
@@ -575,9 +594,14 @@ impl State {
         self.fog_density = fog_density;
         self.frame_x = frame_x;
         self.city_x = city_x;
-        self.rain_scale_near = rain_scale_near;
-        self.rain_scale_far = rain_scale_far;
-        self.rain_splash_prob = rain_splash_prob;
+
+        self.drop_scale_near = drop_scale_near;
+        self.drop_scale_far = drop_scale_far;
+        self.drop_density = drop_density;
+
+        self.splash_scale_near = splash_scale_near;
+        self.splash_scale_far = splash_scale_far;
+        self.splash_prob = splash_prob;
     }
 
     pub fn update_gyro(&mut self, x: f32, y: f32) {
@@ -604,10 +628,12 @@ impl State {
             weather_intensity: self.weather_intensity,
             wind_speed: self.wind_speed,
             animation_time: anim_time,
-            rain_scale_near: self.rain_scale_near,
-            rain_scale_far: self.rain_scale_far,
-            rain_density_far: self.rain_density_far,
-            rain_splash_prob: self.rain_splash_prob,
+            drop_scale_near: self.drop_scale_near,
+            drop_scale_far: self.drop_scale_far,
+            drop_density: self.drop_density,
+            splash_scale_near: self.splash_scale_near,
+            splash_scale_far: self.splash_scale_far,
+            splash_prob: self.splash_prob,
             street_light_intensity: self.street_light_intensity,
             snow_speed: self.snow_speed,
             snow_scale: self.snow_scale,
@@ -686,10 +712,12 @@ impl State {
                     self.weather_type = 0;
                     self.weather_intensity = 0.0;
                     self.wind_speed = 0.2;
-                    self.rain_scale_near = 1.8;
-                    self.rain_scale_far = 1.5;
-                    self.rain_density_far = 5.0;
-                    self.rain_splash_prob = 0.2;
+                    self.drop_scale_near = 2.0;
+                    self.drop_scale_far = 30.0;
+                    self.drop_density = 3.0;
+                    self.splash_scale_near = 2.0;
+                    self.splash_scale_far = 30.0;
+                    self.splash_prob = 0.25;
                     self.street_light_intensity = 0.7;
                     self.snow_speed = 2.6;
                     self.snow_scale = 1.0;
@@ -727,21 +755,20 @@ impl State {
                 ui.add(egui::Slider::new(&mut self.fog_density, 0.0..=1.0).text("Fog Density"));
 
                 ui.separator();
-                ui.label("Rain Fine-Tuning");
+                ui.label("Rain Drops Tuning");
+                ui.add(egui::Slider::new(&mut self.drop_scale_near, 0.1..=20.0).text("Scale Near"));
+                ui.add(egui::Slider::new(&mut self.drop_scale_far, 1.0..=300.0).text("Scale Far"));
+                ui.add(egui::Slider::new(&mut self.drop_density, 1.0..=10.0).text("Density"));
+
+                ui.separator();
+                ui.label("Rain Splashes Tuning");
                 ui.add(
-                    egui::Slider::new(&mut self.rain_scale_near, 0.1..=20.0)
-                        .text("Rain Size (Near)"),
+                    egui::Slider::new(&mut self.splash_scale_near, 0.1..=20.0).text("Scale Near"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.rain_scale_far, 1.0..=300.0)
-                        .text("Rain Size (Far)"),
+                    egui::Slider::new(&mut self.splash_scale_far, 1.0..=300.0).text("Scale Far"),
                 );
-                ui.add(
-                    egui::Slider::new(&mut self.rain_density_far, 1.0..=10.0).text("Far Density"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut self.rain_splash_prob, 0.0..=1.0).text("Splash Prob"),
-                );
+                ui.add(egui::Slider::new(&mut self.splash_prob, 0.0..=1.0).text("Probability"));
 
                 ui.separator();
                 ui.label("Snow Fine-Tuning");

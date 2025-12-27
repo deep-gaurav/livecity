@@ -107,11 +107,16 @@ class SettingsActivity : ComponentActivity() {
         val fog = prefs.getInt("pref_fog_density", 0) / 100.0f
         val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
         val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
-        val rainScaleNear = prefs.getFloat("pref_rain_scale_near", 8.0f)
-        val rainScaleFar = prefs.getFloat("pref_rain_scale_far", 60.0f)
-        val rainSplashProb = prefs.getFloat("pref_rain_splash_prob", 0.3f)
+
+        val dropScaleNear = prefs.getFloat("pref_drop_scale_near", 2.0f)
+        val dropScaleFar = prefs.getFloat("pref_drop_scale_far", 30.0f)
+        val dropDensity = prefs.getFloat("pref_drop_density", 3.0f)
         
-        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX, cityX, rainScaleNear, rainScaleFar, rainSplashProb)
+        val splashScaleNear = prefs.getFloat("pref_splash_scale_near", 2.0f)
+        val splashScaleFar = prefs.getFloat("pref_splash_scale_far", 30.0f)
+        val splashProb = prefs.getFloat("pref_splash_prob", 0.25f)
+        
+        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX, cityX, dropScaleNear, dropScaleFar, dropDensity, splashScaleNear, splashScaleFar, splashProb)
     }
 }
 
@@ -242,9 +247,13 @@ fun SettingsOverlay(
     var fog by remember { mutableStateOf(prefs.getInt("pref_fog_density", 0).toFloat()) }
     
     // Tuning
-    var rainScaleNear by remember { mutableStateOf(prefs.getFloat("pref_rain_scale_near", 2.0f)) }
-    var rainScaleFar by remember { mutableStateOf(prefs.getFloat("pref_rain_scale_far", 30.0f)) }
-    var splashProb by remember { mutableStateOf(prefs.getFloat("pref_rain_splash_prob", 0.25f)) }
+    var dropScaleNear by remember { mutableStateOf(prefs.getFloat("pref_drop_scale_near", 2.0f)) }
+    var dropScaleFar by remember { mutableStateOf(prefs.getFloat("pref_drop_scale_far", 30.0f)) }
+    var dropDensity by remember { mutableStateOf(prefs.getFloat("pref_drop_density", 3.0f)) }
+    
+    var splashScaleNear by remember { mutableStateOf(prefs.getFloat("pref_splash_scale_near", 2.0f)) }
+    var splashScaleFar by remember { mutableStateOf(prefs.getFloat("pref_splash_scale_far", 30.0f)) }
+    var splashProb by remember { mutableStateOf(prefs.getFloat("pref_splash_prob", 0.25f)) }
 
     // Tab State
     var selectedTab by remember { mutableStateOf(0) }
@@ -260,9 +269,13 @@ fun SettingsOverlay(
             putInt("pref_wind_speed", wind.toInt())
             putInt("pref_fog_density", fog.toInt())
             
-            putFloat("pref_rain_scale_near", rainScaleNear)
-            putFloat("pref_rain_scale_far", rainScaleFar)
-            putFloat("pref_rain_splash_prob", splashProb)
+            putFloat("pref_drop_scale_near", dropScaleNear)
+            putFloat("pref_drop_scale_far", dropScaleFar)
+            putFloat("pref_drop_density", dropDensity)
+            
+            putFloat("pref_splash_scale_near", splashScaleNear)
+            putFloat("pref_splash_scale_far", splashScaleFar)
+            putFloat("pref_splash_prob", splashProb)
             
             apply()
         }
@@ -408,26 +421,45 @@ fun SettingsOverlay(
                                 Text("Effect Tuning", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                 Spacer(modifier = Modifier.height(16.dp))
                                 
-                                Text("Rain Scale (Near): ${String.format("%.1f", rainScaleNear)}", color = Color.Gray, fontSize = 12.sp)
+                                // --- Rain Drops ---
+                                Text("Rain Drops (Falling)", fontSize = 16.sp, color = Color.White)
+                                Text("Size (Near): ${String.format("%.1f", dropScaleNear)}", color = Color.Gray, fontSize = 12.sp)
                                 Slider(
-                                    value = rainScaleNear, 
-                                    onValueChange = { rainScaleNear = it; save() }, 
-                                    valueRange = 0.5f..10.0f
+                                    value = dropScaleNear, 
+                                    onValueChange = { dropScaleNear = it; save() }, 
+                                    valueRange = 0.5f..20.0f
                                 )
-                                Text("Smaller value = Bigger drops", color = Color.DarkGray, fontSize = 10.sp)
-                                
-                                Spacer(modifier = Modifier.height(8.dp))
-                                
-                                Text("Rain Scale (Far): ${String.format("%.1f", rainScaleFar)}", color = Color.Gray, fontSize = 12.sp)
+                                Text("Size (Far): ${String.format("%.1f", dropScaleFar)}", color = Color.Gray, fontSize = 12.sp)
                                 Slider(
-                                    value = rainScaleFar, 
-                                    onValueChange = { rainScaleFar = it; save() }, 
-                                    valueRange = 5.0f..300.0f
+                                    value = dropScaleFar, 
+                                    onValueChange = { dropScaleFar = it; save() }, 
+                                    valueRange = 1.0f..300.0f
                                 )
-                                Text("Larger value = Smaller drops", color = Color.DarkGray, fontSize = 10.sp)
+                                Text("Drop Density: ${String.format("%.1f", dropDensity)}", color = Color.Gray, fontSize = 12.sp)
+                                Slider(
+                                    value = dropDensity, 
+                                    onValueChange = { dropDensity = it; save() }, 
+                                    valueRange = 1.0f..10.0f
+                                )
                                 
-                                Spacer(modifier = Modifier.height(8.dp))
-                                
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Divider(color = Color.DarkGray)
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                // --- Rain Splashes ---
+                                Text("Rain Splashes (Surface)", fontSize = 16.sp, color = Color.White)
+                                Text("Size (Near): ${String.format("%.1f", splashScaleNear)}", color = Color.Gray, fontSize = 12.sp)
+                                Slider(
+                                    value = splashScaleNear, 
+                                    onValueChange = { splashScaleNear = it; save() }, 
+                                    valueRange = 0.5f..20.0f
+                                )
+                                Text("Size (Far): ${String.format("%.1f", splashScaleFar)}", color = Color.Gray, fontSize = 12.sp)
+                                Slider(
+                                    value = splashScaleFar, 
+                                    onValueChange = { splashScaleFar = it; save() }, 
+                                    valueRange = 1.0f..300.0f
+                                )
                                 Text("Splash Probability: ${String.format("%.2f", splashProb)}", color = Color.Gray, fontSize = 12.sp)
                                 Slider(
                                     value = splashProb, 

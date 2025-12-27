@@ -17,7 +17,7 @@ class LiveCityNative {
     external fun renderRust(statePtr: Long)
     external fun destroyRust(statePtr: Long)
     external fun updateTime(statePtr: Long, time: Float)
-    external fun updateSettings(statePtr: Long, alignX: Float, weatherType: Int, weatherIntensity: Float, windSpeed: Float, fogDensity: Float, frameX: Float, cityX: Float, rainScaleNear: Float, rainScaleFar: Float, rainSplashProb: Float)
+    external fun updateSettings(statePtr: Long, alignX: Float, weatherType: Int, weatherIntensity: Float, windSpeed: Float, fogDensity: Float, frameX: Float, cityX: Float, dropScaleNear: Float, dropScaleFar: Float, dropDensity: Float, splashScaleNear: Float, splashScaleFar: Float, splashProb: Float)
 
     external fun updateGyro(statePtr: Long, x: Float, y: Float)
 }
