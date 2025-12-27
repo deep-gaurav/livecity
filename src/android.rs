@@ -164,7 +164,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateSet
     weather_type: jint,
     weather_intensity: f32,
     wind_speed: f32,
+
     fog_density: f32,
+    frame_x: f32,
 ) {
     if state_ptr == 0 {
         return;
@@ -176,5 +178,21 @@ pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateSet
         weather_intensity,
         wind_speed,
         fog_density,
+        frame_x,
     );
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateGyro(
+    _env: JNIEnv,
+    _this: JObject,
+    state_ptr: jlong,
+    x: f32,
+    y: f32,
+) {
+    if state_ptr == 0 {
+        return;
+    }
+    let state = &mut *(state_ptr as *mut State);
+    state.update_gyro(x, y);
 }

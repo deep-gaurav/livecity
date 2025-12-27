@@ -23,6 +23,9 @@ class LiveCityNative {
         weatherType: Int, 
         weatherIntensity: Float, 
         windSpeed: Float, 
-        fogDensity: Float
+        fogDensity: Float,
+        frameX: Float
     )
+
+    external fun updateGyro(statePtr: Long, x: Float, y: Float)
 }

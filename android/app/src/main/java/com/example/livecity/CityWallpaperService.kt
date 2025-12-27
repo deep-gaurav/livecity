@@ -5,6 +5,10 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.os.Handler
 import android.os.Looper
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import java.util.Calendar
 
 class CityWallpaperService : WallpaperService() {
@@ -19,12 +23,14 @@ class CityWallpaperService : WallpaperService() {
         return CityEngine()
     }
 
-    private inner class CityEngine : Engine(), android.content.SharedPreferences.OnSharedPreferenceChangeListener {
+    private inner class CityEngine : Engine(), android.content.SharedPreferences.OnSharedPreferenceChangeListener, SensorEventListener {
         private var rustStatePtr: Long = 0
         private val handler = Handler(Looper.getMainLooper())
         private var isVisible = false
         private val native = LiveCityNative()
         private val prefs by lazy { androidx.preference.PreferenceManager.getDefaultSharedPreferences(applicationContext) }
+        private val sensorManager by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+        private val gyroSensor by lazy { sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) }
         
         private val drawRunnable = object : Runnable {
             override fun run() {
@@ -76,11 +82,37 @@ class CityWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             isVisible = visible
             if (visible) {
-                 updateSettings()
+                updateSettings()
+                sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
                 handler.post(drawRunnable)
             } else {
+                sensorManager.unregisterListener(this)
                 handler.removeCallbacks(drawRunnable)
             }
+        }
+        
+        override fun onSensorChanged(event: SensorEvent?) {
+            if (event?.sensor?.type == Sensor.TYPE_GYROSCOPE && rustStatePtr != 0L) {
+                // Pass Rotation speeds to Rust.
+                // Depending on orientation we might need to swap axes, but let's pass X/Y raw first.
+                // Parallax usually driven by rotation accumulation or just rate?
+                // User said "move it with gyro". Usually means tilt (Gravity/Rotation Vector) or Gyro rate.
+                // "move slightly" suggests rate or small tilt.
+                // Using Gyroscope gives angular velocity. 
+                // Let's integrate it in Rust or pass Rate? Rust shader adds to UV.
+                // If we pass Rate, it will just drift if we sum it, or jitter if we use it as offset.
+                // For simplified Parallax w/o complex integration, using Accelerometer/Gravity is closer to "Tilt".
+                // But user specifically said "Gyro".
+                // I'll pass the values and let Rust render loop integrate or use directly.
+                // Actually, for "Parallax" usually people mean looking around.
+                // Let's try passing the values directly.
+                // We'll scale them in Kotlin to send reasonable -1..1 range if possible, or just raw radians/s.
+                // Let's pass raw values.
+                native.updateGyro(rustStatePtr, event.values[0], event.values[1])
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
         }
         
         override fun onSharedPreferenceChanged(sharedPreferences: android.content.SharedPreferences?, key: String?) {
@@ -95,8 +127,9 @@ class CityWallpaperService : WallpaperService() {
             val weatherIntensity = prefs.getInt("pref_weather_intensity", 50) / 100.0f
             val windSpeed = prefs.getInt("pref_wind_speed", 20) / 10.0f // 0-100 -> 0-10.0
             val fogDensity = prefs.getInt("pref_fog_density", 0) / 100.0f
+            val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
             
-            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity)
+            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX)
         }
     }
 }

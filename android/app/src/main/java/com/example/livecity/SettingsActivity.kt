@@ -105,8 +105,9 @@ class SettingsActivity : ComponentActivity() {
         val wInt = prefs.getInt("pref_weather_intensity", 50) / 100.0f
         val wind = prefs.getInt("pref_wind_speed", 20) / 10.0f
         val fog = prefs.getInt("pref_fog_density", 0) / 100.0f
+        val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
         
-        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog)
+        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX)
     }
 }
 
@@ -201,6 +202,7 @@ fun SettingsOverlay(
     var intensity by remember { mutableStateOf(prefs.getInt("pref_weather_intensity", 50).toFloat()) }
     var wind by remember { mutableStateOf(prefs.getInt("pref_wind_speed", 20).toFloat()) }
     var fog by remember { mutableStateOf(prefs.getInt("pref_fog_density", 0).toFloat()) }
+    var frameX by remember { mutableStateOf(prefs.getInt("pref_frame_x", 0).toFloat()) }
 
     // Helper to save
     fun save() {
@@ -211,6 +213,7 @@ fun SettingsOverlay(
             putInt("pref_weather_intensity", intensity.toInt())
             putInt("pref_wind_speed", wind.toInt())
             putInt("pref_fog_density", fog.toInt())
+            putInt("pref_frame_x", frameX.toInt())
             apply()
         }
         onUpdateSettings()
@@ -300,13 +303,17 @@ fun SettingsOverlay(
                     Spacer(modifier = Modifier.height(8.dp))
                     
                     Text("Intensity", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = intensity, onValueChange = { intensity = it }, onValueChangeFinished = { save() }, valueRange = 0f..100f)
+                    Slider(value = intensity, onValueChange = { intensity = it; save() }, valueRange = 0f..100f)
 
                     Text("Wind Speed", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = wind, onValueChange = { wind = it }, onValueChangeFinished = { save() }, valueRange = 0f..100f)
+                    Slider(value = wind, onValueChange = { wind = it; save() }, valueRange = 0f..100f)
                     
                     Text("Fog Density", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = fog, onValueChange = { fog = it }, onValueChangeFinished = { save() }, valueRange = 0f..100f)
+                    Slider(value = fog, onValueChange = { fog = it; save() }, valueRange = 0f..100f)
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Frame Offset (X)", color = Color.Gray, fontSize = 12.sp)
+                    Slider(value = frameX, onValueChange = { frameX = it; save() }, valueRange = 0f..100f)
                     
                     Spacer(modifier = Modifier.height(24.dp))
                     

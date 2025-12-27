@@ -30,7 +30,9 @@ struct TimeUniform {
     screen_width: f32,
     screen_height: f32,
     align_x: f32, // 0.0..1.0
-    _pad3: u32,
+    frame_x: f32, // Offset for frame
+    gyro_x: f32,  // Gyro input X
+    gyro_y: f32,  // Gyro input Y
 }
 
 #[cfg(target_os = "android")]
@@ -55,6 +57,8 @@ pub struct State {
     city_normal_texture: Texture,
     #[allow(dead_code)]
     city_depth_texture: Texture,
+    #[allow(dead_code)]
+    frame_texture: Texture,
 
     // Egui
     egui_platform: Option<egui_winit::State>,
@@ -77,6 +81,9 @@ pub struct State {
 
     // Alignment
     align_x: f32,
+    frame_x: f32,
+    gyro_x: f32,
+    gyro_y: f32,
 
     // Rain Tuning
     rain_scale_near: f32,
@@ -219,7 +226,9 @@ impl State {
             screen_width: size.width as f32,
             screen_height: size.height as f32,
             align_x,
-            _pad3: 0,
+            frame_x: 0.0,
+            gyro_x: 0.0,
+            gyro_y: 0.0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Time Buffer"),
@@ -250,6 +259,9 @@ impl State {
         let city_depth_bytes = include_bytes!("../assets/city_depth.png");
         let city_depth_texture =
             Texture::from_bytes(&device, &queue, city_depth_bytes, "city_depth.png").unwrap();
+
+        let frame_bytes = include_bytes!("../assets/frame.png");
+        let frame_texture = Texture::from_bytes(&device, &queue, frame_bytes, "frame.png").unwrap();
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             entries: &[
@@ -344,6 +356,17 @@ impl State {
                     },
                     count: None,
                 },
+                // 9: Frame Texture
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    },
+                    count: None,
+                },
             ],
             label: Some("time_bind_group_layout"),
         });
@@ -386,6 +409,10 @@ impl State {
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::TextureView(&city_depth_texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&frame_texture.view),
                 },
             ],
             label: Some("time_bind_group"),
@@ -451,6 +478,8 @@ impl State {
             city_normal_texture,
             #[allow(unused)]
             city_depth_texture,
+            #[allow(unused)]
+            frame_texture,
             egui_platform,
             egui_renderer,
             egui_context,
@@ -474,6 +503,9 @@ impl State {
             snow_density,
             fog_density,
             align_x,
+            frame_x: 0.0,
+            gyro_x: 0.0,
+            gyro_y: 0.0,
             #[cfg(target_os = "android")]
             android_window: None,
         }
@@ -514,12 +546,19 @@ impl State {
         weather_intensity: f32,
         wind_speed: f32,
         fog_density: f32,
+        frame_x: f32,
     ) {
         self.align_x = align_x;
         self.weather_type = weather_type;
         self.weather_intensity = weather_intensity;
         self.wind_speed = wind_speed;
         self.fog_density = fog_density;
+        self.frame_x = frame_x;
+    }
+
+    pub fn update_gyro(&mut self, x: f32, y: f32) {
+        self.gyro_x = x;
+        self.gyro_y = y;
     }
 
     pub fn render(
@@ -553,7 +592,9 @@ impl State {
             screen_width: self.size.width as f32,
             screen_height: self.size.height as f32,
             align_x: self.align_x,
-            _pad3: 0,
+            frame_x: self.frame_x,
+            gyro_x: self.gyro_x,
+            gyro_y: self.gyro_y,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));

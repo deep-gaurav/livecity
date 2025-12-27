@@ -5,6 +5,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(1) frame_uv: vec2<f32>,
 };
 
 struct TimeUniform {
@@ -31,6 +32,9 @@ struct TimeUniform {
     screen_height: f32,
     // New: Alignment (0.0 = Left, 0.5 = Center, 1.0 = Right)
     align_x: f32, 
+    frame_x: f32,
+    gyro_x: f32,
+    gyro_y: f32,
 };
 
 @group(0) @binding(0)
@@ -51,6 +55,8 @@ var t_streetlights: texture_2d<f32>;
 var t_city_normal: texture_2d<f32>;
 @group(0) @binding(8)
 var t_city_depth: texture_2d<f32>;
+@group(0) @binding(9)
+var t_frame: texture_2d<f32>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
@@ -111,8 +117,56 @@ fn vs_main(in: VertexInput) -> VertexOutput {
             out.uv.y = (base_uv.y - 0.5) * scale.y + 0.5;
         }
         
+
+        
     } else {
         out.uv = base_uv;
+    }
+
+    // --- Parallax Logic ---
+    // out.uv is now the "base" UV for the City (background).
+    // We want to add Gyro offset to it.
+    // Gyro moves the Background in the opposite direction of the tilt to create depth.
+    let parallax_strength = 0.05;
+    out.uv += vec2<f32>(u_time.gyro_x, -u_time.gyro_y) * parallax_strength;
+
+    // --- Frame UV Logic ---
+    // The frame is relatively static but adjustable.
+    // We derive frame_uv from the 'centered' screen projection, not the swiped one.
+    // Assuming we want the frame to cover the screen.
+    // We basically repeat the aspect ratio logic but use `frame_x` instead of `align_x`.
+    
+    // Simplification: Just reuse the same aspect logic, but calculate offset using frame_x
+    // if we are in crop mode.
+    
+    out.frame_uv = out.uv; // Default
+
+    // screen_w/h already defined above
+
+    if (screen_w > 0.0 && screen_h > 0.0) {
+        let screen_aspect = screen_w / screen_h;
+        let image_aspect = 1.7777; // 16:9
+        
+        var base_uv_frame = vec2<f32>(uv.x, 1.0 - uv.y); // Raw UV 0..1
+        
+        if (screen_aspect < image_aspect) {
+            // Portrait/Taller: Width crop
+             let scale_x = screen_aspect / image_aspect;
+             let visible_width = scale_x;
+             let empty_space = 1.0 - visible_width;
+             
+             // Use frame_x for adjustment
+             let offset_x = empty_space * u_time.frame_x;
+             
+             out.frame_uv.x = offset_x + base_uv_frame.x * visible_width;
+             out.frame_uv.y = base_uv_frame.y;
+             
+        } else {
+            // Wider: Height crop (zoom)
+            let scale_y = image_aspect / screen_aspect;
+            out.frame_uv.x = base_uv_frame.x;
+            out.frame_uv.y = (base_uv_frame.y - 0.5) * scale_y + 0.5;
+        }
     }
 
     return out;
@@ -566,6 +620,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
          final_color = mix(final_color, sky_color, fog_factor);
     }
     
+
+    
     // Post-process bloom
     if (night_strength > 0.0) {
          let glow_val_tex = textureSample(t_window_glow, s_windows, in.uv).a;
@@ -575,6 +631,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
               final_color += glow_color * glow_intensity;
          }
     }
+
+    // --- Frame Overlay ---
+    let frame_col = textureSample(t_frame, s_city, in.frame_uv);
+    // Assuming frame has alpha channel
+    final_color = mix(final_color, frame_col.rgb, frame_col.a);
 
     return vec4<f32>(final_color, 1.0);
 }
