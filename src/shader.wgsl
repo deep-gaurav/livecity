@@ -239,8 +239,12 @@ fn hash_u2(v: vec2<u32>) -> vec2<f32> {
 // Uses Voronoi neighbor check + Rotated Grid + Integer Hash to eliminate all artifacts.
 fn rain_ripple_stochastic(uv: vec2<f32>, time: f32, depth: f32, intensity: f32) -> f32 {
     // 1. Grid Setup
-    let safe_depth = max(depth, 0.1);
-    let scale = 40.0 / safe_depth; 
+    let safe_depth = clamp(depth, 0.0, 1.0); // Depth 1=Near, 0=Far
+    
+    // Perspective Scaling:
+    // Near (1.0) -> rain_scale_near (e.g. 5.0 = Large features)
+    // Far (0.0) -> rain_scale_far (e.g. 60.0 = Small features)
+    let scale = mix(u_time.rain_scale_far, u_time.rain_scale_near, safe_depth);
     
     // 2. BREAK ALIGNMENT: Rotate & Offset
     let c = 0.866;
@@ -277,7 +281,10 @@ fn rain_ripple_stochastic(uv: vec2<f32>, time: f32, depth: f32, intensity: f32) 
             let random_val = cell_rand_vec.x;
             
             // Probability check
-            let spawn_threshold = intensity * 0.15 * u_time.rain_splash_prob; 
+            // Density increases with distance (foreshortening)
+            // Near = 1.0, Far = rain_density_far (e.g. 5.0)
+            let density_factor = mix(u_time.rain_density_far, 1.0, safe_depth);
+            let spawn_threshold = intensity * 0.15 * u_time.rain_splash_prob * density_factor; 
             
             if (random_val <= spawn_threshold) {
                 // Random position

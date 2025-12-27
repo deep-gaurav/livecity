@@ -196,10 +196,10 @@ impl State {
         let wind_speed = 0.2;
         let animation_time = 0.0;
 
-        let rain_scale_near = 1.8;
-        let rain_scale_far = 1.5;
-        let rain_density_far = 5.0;
-        let rain_splash_prob = 0.2;
+        let rain_scale_near = 2.0;
+        let rain_scale_far = 30.0;
+        let rain_density_far = 3.0; // Keep this for now
+        let rain_splash_prob = 0.25;
         let street_light_intensity = 0.7;
 
         let snow_speed = 2.6;
@@ -564,6 +564,9 @@ impl State {
         fog_density: f32,
         frame_x: f32,
         city_x: f32,
+        rain_scale_near: f32,
+        rain_scale_far: f32,
+        rain_splash_prob: f32,
     ) {
         self.align_x = align_x;
         self.weather_type = weather_type;
@@ -572,6 +575,9 @@ impl State {
         self.fog_density = fog_density;
         self.frame_x = frame_x;
         self.city_x = city_x;
+        self.rain_scale_near = rain_scale_near;
+        self.rain_scale_far = rain_scale_far;
+        self.rain_splash_prob = rain_splash_prob;
     }
 
     pub fn update_gyro(&mut self, x: f32, y: f32) {
@@ -723,14 +729,15 @@ impl State {
                 ui.separator();
                 ui.label("Rain Fine-Tuning");
                 ui.add(
-                    egui::Slider::new(&mut self.rain_scale_near, 0.1..=2.0)
+                    egui::Slider::new(&mut self.rain_scale_near, 0.1..=20.0)
                         .text("Rain Size (Near)"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.rain_scale_far, 0.1..=2.0).text("Rain Size (Far)"),
+                    egui::Slider::new(&mut self.rain_scale_far, 1.0..=300.0)
+                        .text("Rain Size (Far)"),
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.rain_density_far, 1.0..=5.0).text("Far Density"),
+                    egui::Slider::new(&mut self.rain_density_far, 1.0..=10.0).text("Far Density"),
                 );
                 ui.add(
                     egui::Slider::new(&mut self.rain_splash_prob, 0.0..=1.0).text("Splash Prob"),

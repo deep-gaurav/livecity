@@ -134,8 +134,12 @@ class CityWallpaperService : WallpaperService() {
                 val fogDensity = prefs.getInt("pref_fog_density", 0) / 100.0f
                 val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
                 val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
+
+                val rainScaleNear = prefs.getFloat("pref_rain_scale_near", 2.0f)
+                val rainScaleFar = prefs.getFloat("pref_rain_scale_far", 30.0f)
+                val rainSplashProb = prefs.getFloat("pref_rain_splash_prob", 0.25f)
                 
-                native.updateSettings(rustStatePtr, xOffset, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX)
+                native.updateSettings(rustStatePtr, xOffset, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, rainScaleNear, rainScaleFar, rainSplashProb)
             }
         }
         
@@ -149,8 +153,12 @@ class CityWallpaperService : WallpaperService() {
             val fogDensity = prefs.getInt("pref_fog_density", 0) / 100.0f
             val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
             val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
+
+            val rainScaleNear = prefs.getFloat("pref_rain_scale_near", 2.0f)
+            val rainScaleFar = prefs.getFloat("pref_rain_scale_far", 30.0f)
+            val rainSplashProb = prefs.getFloat("pref_rain_splash_prob", 0.25f)
             
-            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX)
+            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, rainScaleNear, rainScaleFar, rainSplashProb)
         }
     }
 }

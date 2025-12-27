@@ -107,8 +107,11 @@ class SettingsActivity : ComponentActivity() {
         val fog = prefs.getInt("pref_fog_density", 0) / 100.0f
         val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
         val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
+        val rainScaleNear = prefs.getFloat("pref_rain_scale_near", 8.0f)
+        val rainScaleFar = prefs.getFloat("pref_rain_scale_far", 60.0f)
+        val rainSplashProb = prefs.getFloat("pref_rain_splash_prob", 0.3f)
         
-        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX, cityX)
+        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX, cityX, rainScaleNear, rainScaleFar, rainSplashProb)
     }
 }
 
@@ -237,15 +240,15 @@ fun SettingsOverlay(
     var intensity by remember { mutableStateOf(prefs.getInt("pref_weather_intensity", 50).toFloat()) }
     var wind by remember { mutableStateOf(prefs.getInt("pref_wind_speed", 20).toFloat()) }
     var fog by remember { mutableStateOf(prefs.getInt("pref_fog_density", 0).toFloat()) }
-    // frameX and cityX are handled via swipe now, but we need onUpdateSettings triggering so we don't expose them here directly again unless needed
-    // Actually we need to update the mode variable which is hoisted? 
-    // Wait, the swipe gesture is UP in SettingsScreen, but the Toggle is HERE in SettingsOverlay.
-    // We need to pass adjustmentMode down or lift it up.
-    // Let's pass a callback to set mode or receive mode.
-    // Simpler: Just put adjustmentMode logic inside SettingsScreen entirely?
-    // But SettingsOverlay has the UI.
-    // We'll hoist adjustmentMode state to SettingsScreen and pass it down.
+    
+    // Tuning
+    var rainScaleNear by remember { mutableStateOf(prefs.getFloat("pref_rain_scale_near", 2.0f)) }
+    var rainScaleFar by remember { mutableStateOf(prefs.getFloat("pref_rain_scale_far", 30.0f)) }
+    var splashProb by remember { mutableStateOf(prefs.getFloat("pref_rain_splash_prob", 0.25f)) }
 
+    // Tab State
+    var selectedTab by remember { mutableStateOf(0) }
+    val tabs = listOf("General", "Tuning")
 
     // Helper to save
     fun save() {
@@ -256,7 +259,11 @@ fun SettingsOverlay(
             putInt("pref_weather_intensity", intensity.toInt())
             putInt("pref_wind_speed", wind.toInt())
             putInt("pref_fog_density", fog.toInt())
-            // Frame/City X saved via swipe in parent
+            
+            putFloat("pref_rain_scale_near", rainScaleNear)
+            putFloat("pref_rain_scale_far", rainScaleFar)
+            putFloat("pref_rain_splash_prob", splashProb)
+            
             apply()
         }
         onUpdateSettings()
@@ -289,106 +296,158 @@ fun SettingsOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(0.5f)
+                .fillMaxHeight(0.65f) // Increased height for tabs
         ) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.7f)),
+                colors = CardDefaults.cardColors(containerColor = Color.Black.copy(alpha = 0.8f)),
                 shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                Column(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text("Wallpaper Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Drag screen to adjust alignment", fontSize = 12.sp, color = Color.Gray)
-                    
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Divider(color = Color.DarkGray, modifier = Modifier.padding(vertical = 8.dp))
-
-                    // Time
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
+                Column {
+                    // Tabs
+                    TabRow(
+                        selectedTabIndex = selectedTab,
+                        containerColor = Color.Transparent,
+                        contentColor = Color.White
                     ) {
-                        Text("Sync Time", color = Color.White, modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = autoTime,
-                            onCheckedChange = { 
-                                autoTime = it
-                                save()
+                        tabs.forEachIndexed { index, title ->
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = { selectedTab = index },
+                                text = { Text(title) }
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        when (selectedTab) {
+                            0 -> { // General Tab
+                                Text("Wallpaper Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("Drag screen to adjust alignment", fontSize = 12.sp, color = Color.Gray)
+                                
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Divider(color = Color.DarkGray, modifier = Modifier.padding(vertical = 8.dp))
+            
+                                // Time
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Sync Time", color = Color.White, modifier = Modifier.weight(1f))
+                                    Switch(
+                                        checked = autoTime,
+                                        onCheckedChange = { 
+                                            autoTime = it
+                                            save()
+                                        }
+                                    )
+                                }
+                                
+                                if (!autoTime) {
+                                    Text("Manual Time: ${String.format("%02d:%02d", manualTime.toInt(), ((manualTime - manualTime.toInt()) * 60).toInt())}", color = Color.Gray, fontSize = 12.sp)
+                                    Slider(
+                                        value = manualTime,
+                                        onValueChange = { 
+                                            manualTime = it 
+                                            save() 
+                                        },
+                                        valueRange = 0f..24f
+                                    )
+                                }
+                                
+                                Divider(color = Color.DarkGray, modifier = Modifier.padding(vertical = 8.dp))
+            
+                                // Weather
+                                Text("Weather", color = Color.Gray, fontSize = 12.sp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    WeatherChip(label = "Clear", selected = weatherType == 0) { weatherType = 0; save() }
+                                    WeatherChip(label = "Rain", selected = weatherType == 1) { weatherType = 1; save() }
+                                    WeatherChip(label = "Snow", selected = weatherType == 2) { weatherType = 2; save() }
+                                }
+            
+                                Spacer(modifier = Modifier.height(8.dp))
+                                
+                                Text("Intensity", color = Color.Gray, fontSize = 12.sp)
+                                Slider(value = intensity, onValueChange = { intensity = it; save() }, valueRange = 0f..100f)
+            
+                                Text("Wind Speed", color = Color.Gray, fontSize = 12.sp)
+                                Slider(value = wind, onValueChange = { wind = it; save() }, valueRange = 0f..100f)
+                                
+                                Text("Fog Density", color = Color.Gray, fontSize = 12.sp)
+                                Slider(value = fog, onValueChange = { fog = it; save() }, valueRange = 0f..100f)
+            
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
+                                // Adjustment Mode Toggle
+                                Text("Swipe Adjustment Target", color = Color.Gray, fontSize = 12.sp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    // Toggle Logic: If clicking already selected, go back to 0 (Preview)
+                                    WeatherChip(
+                                        label = "City", 
+                                        selected = currentMode == 1,
+                                        onClick = { onModeChange(if (currentMode == 1) 0 else 1) }
+                                    )
+                                    WeatherChip(
+                                        label = "Frame", 
+                                        selected = currentMode == 2,
+                                        onClick = { onModeChange(if (currentMode == 2) 0 else 2) }
+                                    )
+                                }
+                                
+                                val hint = when(currentMode) {
+                                    1 -> "Swipe to move City (Background)"
+                                    2 -> "Swipe to move Frame (Foreground)"
+                                    else -> "Swipe to preview Parallax"
+                                }
+                                Text(hint, fontSize = 12.sp, color = Color.LightGray, modifier = Modifier.padding(top=4.dp))
                             }
-                        )
-                    }
-                    
-                    if (!autoTime) {
-                        Text("Manual Time: ${String.format("%02d:%02d", manualTime.toInt(), ((manualTime - manualTime.toInt()) * 60).toInt())}", color = Color.Gray, fontSize = 12.sp)
-                        Slider(
-                            value = manualTime,
-                            onValueChange = { 
-                                manualTime = it 
-                                save() 
-                            },
-                            valueRange = 0f..24f
-                        )
-                    }
-                    
-                    Divider(color = Color.DarkGray, modifier = Modifier.padding(vertical = 8.dp))
+                            1 -> { // Tuning Tab
+                                Text("Effect Tuning", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Spacer(modifier = Modifier.height(16.dp))
+                                
+                                Text("Rain Scale (Near): ${String.format("%.1f", rainScaleNear)}", color = Color.Gray, fontSize = 12.sp)
+                                Slider(
+                                    value = rainScaleNear, 
+                                    onValueChange = { rainScaleNear = it; save() }, 
+                                    valueRange = 0.5f..10.0f
+                                )
+                                Text("Smaller value = Bigger drops", color = Color.DarkGray, fontSize = 10.sp)
+                                
+                                Spacer(modifier = Modifier.height(8.dp))
+                                
+                                Text("Rain Scale (Far): ${String.format("%.1f", rainScaleFar)}", color = Color.Gray, fontSize = 12.sp)
+                                Slider(
+                                    value = rainScaleFar, 
+                                    onValueChange = { rainScaleFar = it; save() }, 
+                                    valueRange = 5.0f..300.0f
+                                )
+                                Text("Larger value = Smaller drops", color = Color.DarkGray, fontSize = 10.sp)
+                                
+                                Spacer(modifier = Modifier.height(8.dp))
+                                
+                                Text("Splash Probability: ${String.format("%.2f", splashProb)}", color = Color.Gray, fontSize = 12.sp)
+                                Slider(
+                                    value = splashProb, 
+                                    onValueChange = { splashProb = it; save() }, 
+                                    valueRange = 0.0f..1.0f
+                                )
+                            }
+                        }
 
-                    // Weather
-                    Text("Weather", color = Color.Gray, fontSize = 12.sp)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        WeatherChip(label = "Clear", selected = weatherType == 0) { weatherType = 0; save() }
-                        WeatherChip(label = "Rain", selected = weatherType == 1) { weatherType = 1; save() }
-                        WeatherChip(label = "Snow", selected = weatherType == 2) { weatherType = 2; save() }
+                        Spacer(modifier = Modifier.height(24.dp))
+                        
+                        Button(
+                            onClick = onSetWallpaper,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                        ) {
+                            Text("Set Wallpaper")
+                        }
+                        Spacer(modifier = Modifier.height(32.dp))
                     }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    Text("Intensity", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = intensity, onValueChange = { intensity = it; save() }, valueRange = 0f..100f)
-
-                    Text("Wind Speed", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = wind, onValueChange = { wind = it; save() }, valueRange = 0f..100f)
-                    
-                    Text("Fog Density", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = fog, onValueChange = { fog = it; save() }, valueRange = 0f..100f)
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Spacer(modifier = Modifier.height(8.dp))
-                    // Adjustment Mode Toggle
-                    Text("Swipe Adjustment Target", color = Color.Gray, fontSize = 12.sp)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        // Toggle Logic: If clicking already selected, go back to 0 (Preview)
-                        WeatherChip(
-                            label = "City", 
-                            selected = currentMode == 1,
-                            onClick = { onModeChange(if (currentMode == 1) 0 else 1) }
-                        )
-                        WeatherChip(
-                            label = "Frame", 
-                            selected = currentMode == 2,
-                            onClick = { onModeChange(if (currentMode == 2) 0 else 2) }
-                        )
-                    }
-                    
-                    val hint = when(currentMode) {
-                        1 -> "Swipe to move City (Background)"
-                        2 -> "Swipe to move Frame (Foreground)"
-                        else -> "Swipe to preview Parallax"
-                    }
-                    Text(hint, fontSize = 12.sp, color = Color.LightGray, modifier = Modifier.padding(top=4.dp))
-                    
-                    Spacer(modifier = Modifier.height(24.dp))
-                    
-                    Button(
-                        onClick = onSetWallpaper,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                    ) {
-                        Text("Set Wallpaper")
-                    }
-                    Spacer(modifier = Modifier.height(32.dp))
                 }
             }
         }

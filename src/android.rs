@@ -168,6 +168,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateSet
     fog_density: f32,
     frame_x: f32,
     city_x: f32,
+    rain_scale_near: f32,
+    rain_scale_far: f32,
+    rain_splash_prob: f32,
 ) {
     if state_ptr == 0 {
         return;
@@ -181,6 +184,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateSet
         fog_density,
         frame_x,
         city_x,
+        rain_scale_near,
+        rain_scale_far,
+        rain_splash_prob,
     );
 }
 
