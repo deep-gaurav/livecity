@@ -140,3 +140,17 @@ pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_des
     log::info!("Destroying Rust Engine");
     let _ = Box::from_raw(state_ptr as *mut State);
 }
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_updateTime(
+    _env: JNIEnv,
+    _class: JClass,
+    state_ptr: jlong,
+    time: f32,
+) {
+    if state_ptr == 0 {
+        return;
+    }
+    let state = &mut *(state_ptr as *mut State);
+    state.set_time_of_day(time);
+}

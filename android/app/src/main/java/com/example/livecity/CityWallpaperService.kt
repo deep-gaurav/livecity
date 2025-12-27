@@ -5,6 +5,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.os.Handler
 import android.os.Looper
+import java.util.Calendar
 
 class CityWallpaperService : WallpaperService() {
 
@@ -26,6 +27,13 @@ class CityWallpaperService : WallpaperService() {
         private val drawRunnable = object : Runnable {
             override fun run() {
                 if (rustStatePtr != 0L) {
+                    val calendar = Calendar.getInstance()
+                    val h = calendar.get(Calendar.HOUR_OF_DAY)
+                    val m = calendar.get(Calendar.MINUTE)
+                    val s = calendar.get(Calendar.SECOND)
+                    val timeVal = h + (m / 60.0f) + (s / 3600.0f)
+
+                    updateTime(rustStatePtr, timeVal)
                     renderRust(rustStatePtr)
                 }
                 if (isVisible) {
@@ -85,4 +93,5 @@ class CityWallpaperService : WallpaperService() {
     external fun resizeRust(statePtr: Long, width: Int, height: Int)
     external fun renderRust(statePtr: Long)
     external fun destroyRust(statePtr: Long)
+    external fun updateTime(statePtr: Long, time: Float)
 }

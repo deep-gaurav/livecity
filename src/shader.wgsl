@@ -27,8 +27,8 @@ struct TimeUniform {
     snow_scale: f32,
     snow_density: f32,
     fog_density: f32,
-    pad1: f32,
-    pad2: f32,
+    screen_width: f32,
+    screen_height: f32,
     pad3: f32,
 };
 
@@ -57,7 +57,35 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     // 0: (-1, -1), 1: (3, -1), 2: (-1, 3)
     let uv = vec2<f32>(f32((in.vertex_index << 1u) & 2u), f32(in.vertex_index & 2u));
     out.clip_position = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
-    out.uv = vec2<f32>(uv.x, 1.0 - uv.y); 
+    
+    // Aspect Ratio Correction (Cover Mode)
+    var base_uv = vec2<f32>(uv.x, 1.0 - uv.y);
+    
+    let screen_w = u_time.screen_width;
+    let screen_h = u_time.screen_height;
+    
+    // Avoid division by zero
+    if (screen_w > 0.0 && screen_h > 0.0) {
+        let screen_aspect = screen_w / screen_h;
+        let image_aspect = 1.7777; // 16.0 / 9.0
+        
+        var scale = vec2<f32>(1.0, 1.0);
+        if (screen_aspect < image_aspect) {
+            // Screen is taller than image (e.g. Portrait)
+            // We want to match Height, so we scale Width (UV x) to zoom in.
+            // UV x range becomes smaller (e.g. 0.25 to 0.75) to display the center of texture.
+            scale.x = screen_aspect / image_aspect;
+        } else {
+            // Screen is wider than image
+            // We want to match Width, so we scale Height (UV y) to zoom in.
+            scale.y = image_aspect / screen_aspect;
+        }
+        
+        out.uv = (base_uv - 0.5) * scale + 0.5;
+    } else {
+        out.uv = base_uv;
+    }
+
     return out;
 }
 

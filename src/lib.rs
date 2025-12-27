@@ -27,8 +27,8 @@ struct TimeUniform {
     snow_scale: f32,
     snow_density: f32,
     fog_density: f32,
-    _pad1: u32,
-    _pad2: u32,
+    screen_width: f32,
+    screen_height: f32,
     _pad3: u32,
 }
 
@@ -211,8 +211,8 @@ impl State {
             snow_scale,
             snow_density,
             fog_density,
-            _pad1: 0,
-            _pad2: 0,
+            screen_width: size.width as f32,
+            screen_height: size.height as f32,
             _pad3: 0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -492,8 +492,22 @@ impl State {
     }
 
     pub fn update(&mut self) {
+        // Animation updates can happen here, but we update uniforms in render()
+        // to ensure the latest state (including time and resize) is used.
+    }
+
+    pub fn set_time_of_day(&mut self, time: f32) {
+        self.time_val = time;
+    }
+
+    pub fn render(
+        &mut self,
+        window: Option<&winit::window::Window>,
+    ) -> Result<(), wgpu::SurfaceError> {
+        // Update uniforms before render to ensure size is current
         let anim_time = self.start_time.elapsed().as_secs_f32();
 
+        // Push uniforms
         let time_uniform = TimeUniform {
             time: self.time_val,
             sunrise: self.sunrise_val,
@@ -514,18 +528,13 @@ impl State {
             snow_scale: self.snow_scale,
             snow_density: self.snow_density,
             fog_density: self.fog_density,
-            _pad1: 0,
-            _pad2: 0,
+            screen_width: self.size.width as f32,
+            screen_height: self.size.height as f32,
             _pad3: 0,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
-    }
 
-    pub fn render(
-        &mut self,
-        window: Option<&winit::window::Window>,
-    ) -> Result<(), wgpu::SurfaceError> {
         let output = self.surface.get_current_texture()?;
         let view = output
             .texture
