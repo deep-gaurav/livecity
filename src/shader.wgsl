@@ -33,6 +33,7 @@ struct TimeUniform {
     // New: Alignment (0.0 = Left, 0.5 = Center, 1.0 = Right)
     align_x: f32, 
     frame_x: f32,
+    city_x: f32,
     gyro_x: f32,
     gyro_y: f32,
 };
@@ -103,7 +104,14 @@ fn vs_main(in: VertexInput) -> VertexOutput {
             
             // align_x=0 -> offset=0
             // align_x=1 -> offset=empty_space
-            let offset_x = empty_space * u_time.align_x;
+            
+            // Dampen City movement (User Request: "move frame much more than city")
+            // Dampen City movement (User Request: "move frame much more than city")
+            // We mix simulated scroll (align_x) and manual offset (city_x)
+            // Manual adjustment city_x should be additive or replace dampening?
+            // "adjustment" implies offset.
+            let city_align = clamp(mix(0.5, u_time.align_x, 0.15) + (u_time.city_x - 0.5), 0.0, 1.0); 
+            let offset_x = empty_space * city_align;
             
             out.uv.x = offset_x + base_uv.x * visible_width;
             out.uv.y = base_uv.y; // Height matches
@@ -155,8 +163,9 @@ fn vs_main(in: VertexInput) -> VertexOutput {
              let visible_width = scale_x;
              let empty_space = 1.0 - visible_width;
              
-             // Use frame_x for adjustment
-             let offset_x = empty_space * u_time.frame_x;
+             // Use align_x for "movement" (Full) + frame_x for "tweak"
+             let combined_align = clamp(u_time.align_x + (u_time.frame_x - 0.5), 0.0, 1.0);
+             let offset_x = empty_space * combined_align;
              
              out.frame_uv.x = offset_x + base_uv_frame.x * visible_width;
              out.frame_uv.y = base_uv_frame.y;

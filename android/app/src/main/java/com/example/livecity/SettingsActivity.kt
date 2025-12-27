@@ -106,8 +106,9 @@ class SettingsActivity : ComponentActivity() {
         val wind = prefs.getInt("pref_wind_speed", 20) / 10.0f
         val fog = prefs.getInt("pref_fog_density", 0) / 100.0f
         val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
+        val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
         
-        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX)
+        native.updateSettings(rustStatePtr, alignX, wType, wInt, wind, fog, frameX, cityX)
     }
 }
 
@@ -120,10 +121,19 @@ fun SettingsScreen(
     onUpdateSettings: () -> Unit
 ) {
     var alignX by remember { mutableStateOf(prefs.getInt("pref_align_x", 50).toFloat()) }
+    var frameX by remember { mutableStateOf(prefs.getInt("pref_frame_x", 0).toFloat()) }
+    var cityX by remember { mutableStateOf(prefs.getInt("pref_city_x", 0).toFloat()) }
+    
+    // 0=Scroll, 1=City, 2=Frame
+    var adjustmentMode by remember { mutableStateOf(0) }
     
     // Helper to save alignment
-    fun saveAlignment(newVal: Float) {
-        prefs.edit().putInt("pref_align_x", newVal.toInt()).apply()
+    fun saveAlignments(newAlign: Float, newCity: Float, newFrame: Float) {
+        prefs.edit().apply {
+            putInt("pref_align_x", newAlign.toInt())
+            putInt("pref_city_x", newCity.toInt())
+            putInt("pref_frame_x", newFrame.toInt())
+        }.apply()
         onUpdateSettings()
     }
 
@@ -135,12 +145,33 @@ fun SettingsScreen(
                     change.consume()
                     // Drag Sensitivity
                     val sensitivity = 0.15f 
-                    val newValue = alignX - (dragAmount * sensitivity)
+
                     
-                    val clamped = newValue.coerceIn(0f, 100f)
-                    if (clamped != alignX) {
-                        alignX = clamped
-                        saveAlignment(alignX)
+                    when (adjustmentMode) {
+                        0 -> { // Scroll
+                            val newValue = alignX - (dragAmount * sensitivity)
+                            val clamped = newValue.coerceIn(0f, 100f)
+                            if (clamped != alignX) {
+                                alignX = clamped
+                                saveAlignments(alignX, cityX, frameX)
+                            }
+                        }
+                        1 -> { // City
+                            val newValue = cityX - (dragAmount * sensitivity)
+                            val clamped = newValue.coerceIn(0f, 100f)
+                            if (clamped != cityX) {
+                                cityX = clamped
+                                saveAlignments(alignX, cityX, frameX)
+                            }
+                        }
+                        2 -> { // Frame
+                            val newValue = frameX - (dragAmount * sensitivity)
+                            val clamped = newValue.coerceIn(0f, 100f)
+                            if (clamped != frameX) {
+                                frameX = clamped
+                                saveAlignments(alignX, cityX, frameX)
+                            }
+                        }
                     }
                 }
             }
@@ -175,6 +206,8 @@ fun SettingsScreen(
         val ctx = LocalContext.current
         SettingsOverlay(
             prefs = prefs,
+            currentMode = adjustmentMode,
+            onModeChange = { adjustmentMode = it },
             onUpdateSettings = onUpdateSettings,
             onSetWallpaper = {
                 val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
@@ -190,6 +223,8 @@ fun SettingsScreen(
 @Composable
 fun SettingsOverlay(
     prefs: SharedPreferences,
+    currentMode: Int,
+    onModeChange: (Int) -> Unit,
     onUpdateSettings: () -> Unit,
     onSetWallpaper: () -> Unit
 ) {
@@ -202,7 +237,15 @@ fun SettingsOverlay(
     var intensity by remember { mutableStateOf(prefs.getInt("pref_weather_intensity", 50).toFloat()) }
     var wind by remember { mutableStateOf(prefs.getInt("pref_wind_speed", 20).toFloat()) }
     var fog by remember { mutableStateOf(prefs.getInt("pref_fog_density", 0).toFloat()) }
-    var frameX by remember { mutableStateOf(prefs.getInt("pref_frame_x", 0).toFloat()) }
+    // frameX and cityX are handled via swipe now, but we need onUpdateSettings triggering so we don't expose them here directly again unless needed
+    // Actually we need to update the mode variable which is hoisted? 
+    // Wait, the swipe gesture is UP in SettingsScreen, but the Toggle is HERE in SettingsOverlay.
+    // We need to pass adjustmentMode down or lift it up.
+    // Let's pass a callback to set mode or receive mode.
+    // Simpler: Just put adjustmentMode logic inside SettingsScreen entirely?
+    // But SettingsOverlay has the UI.
+    // We'll hoist adjustmentMode state to SettingsScreen and pass it down.
+
 
     // Helper to save
     fun save() {
@@ -213,7 +256,7 @@ fun SettingsOverlay(
             putInt("pref_weather_intensity", intensity.toInt())
             putInt("pref_wind_speed", wind.toInt())
             putInt("pref_fog_density", fog.toInt())
-            putInt("pref_frame_x", frameX.toInt())
+            // Frame/City X saved via swipe in parent
             apply()
         }
         onUpdateSettings()
@@ -312,8 +355,29 @@ fun SettingsOverlay(
                     Slider(value = fog, onValueChange = { fog = it; save() }, valueRange = 0f..100f)
 
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Frame Offset (X)", color = Color.Gray, fontSize = 12.sp)
-                    Slider(value = frameX, onValueChange = { frameX = it; save() }, valueRange = 0f..100f)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    // Adjustment Mode Toggle
+                    Text("Swipe Adjustment Target", color = Color.Gray, fontSize = 12.sp)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        // Toggle Logic: If clicking already selected, go back to 0 (Preview)
+                        WeatherChip(
+                            label = "City", 
+                            selected = currentMode == 1,
+                            onClick = { onModeChange(if (currentMode == 1) 0 else 1) }
+                        )
+                        WeatherChip(
+                            label = "Frame", 
+                            selected = currentMode == 2,
+                            onClick = { onModeChange(if (currentMode == 2) 0 else 2) }
+                        )
+                    }
+                    
+                    val hint = when(currentMode) {
+                        1 -> "Swipe to move City (Background)"
+                        2 -> "Swipe to move Frame (Foreground)"
+                        else -> "Swipe to preview Parallax"
+                    }
+                    Text(hint, fontSize = 12.sp, color = Color.LightGray, modifier = Modifier.padding(top=4.dp))
                     
                     Spacer(modifier = Modifier.height(24.dp))
                     

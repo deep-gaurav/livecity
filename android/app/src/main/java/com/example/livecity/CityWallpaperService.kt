@@ -112,6 +112,32 @@ class CityWallpaperService : WallpaperService() {
         override fun onSharedPreferenceChanged(sharedPreferences: android.content.SharedPreferences?, key: String?) {
              updateSettings()
         }
+
+        override fun onOffsetsChanged(xOffset: Float, yOffset: Float, xOffsetStep: Float, yOffsetStep: Float, xPixelOffset: Int, yPixelOffset: Int) {
+            super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
+            if (rustStatePtr != 0L) {
+                // Use xOffset directly for alignment (0.0 to 1.0)
+                // We update prefs so settings UI matches, or just update native directly?
+                // Updating native directly is smoother. 0..1 matches our alignX expectation.
+                // However, our updateSettings() reads from prefs. 
+                // Let's update native directly and also update prefs nicely if needed, 
+                // but for performance, direct update is best.
+                // We'll re-read other existing settings to pass full struct?
+                // Or we can just call updateSettings with the new alignX and current other vals.
+                // Better yet, update the pref so it persists if we go to settings?
+                // Updating prefs might trigger onSharedPreferenceChanged loop. Avoid that.
+                
+                // Let's just do a direct update with known current values from prefs
+                val weatherType = prefs.getInt("pref_weather_type", 0)
+                val weatherIntensity = prefs.getInt("pref_weather_intensity", 50) / 100.0f
+                val windSpeed = prefs.getInt("pref_wind_speed", 20) / 10.0f
+                val fogDensity = prefs.getInt("pref_fog_density", 0) / 100.0f
+                val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
+                val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
+                
+                native.updateSettings(rustStatePtr, xOffset, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX)
+            }
+        }
         
         private fun updateSettings() {
             if (rustStatePtr == 0L) return
@@ -122,8 +148,9 @@ class CityWallpaperService : WallpaperService() {
             val windSpeed = prefs.getInt("pref_wind_speed", 20) / 10.0f // 0-100 -> 0-10.0
             val fogDensity = prefs.getInt("pref_fog_density", 0) / 100.0f
             val frameX = prefs.getInt("pref_frame_x", 0) / 100.0f
+            val cityX = prefs.getInt("pref_city_x", 0) / 100.0f
             
-            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX)
+            native.updateSettings(rustStatePtr, alignX, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX)
         }
     }
 }

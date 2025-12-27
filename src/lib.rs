@@ -31,8 +31,11 @@ struct TimeUniform {
     screen_height: f32,
     align_x: f32, // 0.0..1.0
     frame_x: f32, // Offset for frame
-    gyro_x: f32,  // Gyro input X
-    gyro_y: f32,  // Gyro input Y
+
+    city_x: f32, // Offset for city
+    gyro_x: f32, // Gyro input X
+    gyro_y: f32, // Gyro input Y
+    _pad_city: u32,
 }
 
 #[cfg(target_os = "android")]
@@ -82,6 +85,7 @@ pub struct State {
     // Alignment
     align_x: f32,
     frame_x: f32,
+    city_x: f32,
     gyro_x: f32,
     gyro_y: f32,
     target_gyro_x: f32,
@@ -229,8 +233,10 @@ impl State {
             screen_height: size.height as f32,
             align_x,
             frame_x: 0.0,
+            city_x: 0.0,
             gyro_x: 0.0,
             gyro_y: 0.0,
+            _pad_city: 0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Time Buffer"),
@@ -506,6 +512,7 @@ impl State {
             fog_density,
             align_x,
             frame_x: 0.0,
+            city_x: 0.0,
             gyro_x: 0.0,
             gyro_y: 0.0,
             target_gyro_x: 0.0,
@@ -556,6 +563,7 @@ impl State {
         wind_speed: f32,
         fog_density: f32,
         frame_x: f32,
+        city_x: f32,
     ) {
         self.align_x = align_x;
         self.weather_type = weather_type;
@@ -563,6 +571,7 @@ impl State {
         self.wind_speed = wind_speed;
         self.fog_density = fog_density;
         self.frame_x = frame_x;
+        self.city_x = city_x;
     }
 
     pub fn update_gyro(&mut self, x: f32, y: f32) {
@@ -600,10 +609,13 @@ impl State {
             fog_density: self.fog_density,
             screen_width: self.size.width as f32,
             screen_height: self.size.height as f32,
+
             align_x: self.align_x,
             frame_x: self.frame_x,
+            city_x: self.city_x,
             gyro_x: self.gyro_x,
             gyro_y: self.gyro_y,
+            _pad_city: 0,
         };
         self.queue
             .write_buffer(&self.time_buffer, 0, bytemuck::cast_slice(&[time_uniform]));
