@@ -1,6 +1,6 @@
 use crate::State;
 use android_logger::Config;
-use jni::objects::{JClass, JObject};
+use jni::objects::JObject;
 use jni::sys::{jint, jlong};
 use jni::JNIEnv;
 use log::LevelFilter;
@@ -36,9 +36,9 @@ impl HasDisplayHandle for AppWindow {
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_initRust(
-    mut env: JNIEnv,
-    _class: JClass,
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_initRust(
+    env: JNIEnv,
+    _this: JObject,
     surface: JObject,
     width: jint,
     height: jint,
@@ -96,9 +96,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_ini
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_resizeRust(
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_resizeRust(
     _env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     state_ptr: jlong,
     width: jint,
     height: jint,
@@ -112,9 +112,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_res
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_renderRust(
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_renderRust(
     _env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     state_ptr: jlong,
 ) {
     if state_ptr == 0 {
@@ -129,9 +129,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_ren
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_destroyRust(
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_destroyRust(
     _env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     state_ptr: jlong,
 ) {
     if state_ptr == 0 {
@@ -142,9 +142,9 @@ pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_des
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_updateTime(
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateTime(
     _env: JNIEnv,
-    _class: JClass,
+    _this: JObject,
     state_ptr: jlong,
     time: f32,
 ) {
@@ -153,4 +153,28 @@ pub unsafe extern "system" fn Java_com_example_livecity_CityWallpaperService_upd
     }
     let state = &mut *(state_ptr as *mut State);
     state.set_time_of_day(time);
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_example_livecity_LiveCityNative_updateSettings(
+    _env: JNIEnv,
+    _this: JObject,
+    state_ptr: jlong,
+    align_x: f32,
+    weather_type: jint,
+    weather_intensity: f32,
+    wind_speed: f32,
+    fog_density: f32,
+) {
+    if state_ptr == 0 {
+        return;
+    }
+    let state = &mut *(state_ptr as *mut State);
+    state.update_settings(
+        align_x,
+        weather_type as u32,
+        weather_intensity,
+        wind_speed,
+        fog_density,
+    );
 }

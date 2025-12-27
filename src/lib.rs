@@ -29,6 +29,7 @@ struct TimeUniform {
     fog_density: f32,
     screen_width: f32,
     screen_height: f32,
+    align_x: f32, // 0.0..1.0
     _pad3: u32,
 }
 
@@ -73,6 +74,9 @@ pub struct State {
     pub android_window: Option<NativeWindow>,
     weather_intensity: f32,
     wind_speed: f32,
+
+    // Alignment
+    align_x: f32,
 
     // Rain Tuning
     rain_scale_near: f32,
@@ -190,6 +194,7 @@ impl State {
         let snow_density = 1.4;
 
         let fog_density = 0.5;
+        let align_x = 0.5; // Center default
 
         let time_uniform = TimeUniform {
             time: time_val,
@@ -213,6 +218,7 @@ impl State {
             fog_density,
             screen_width: size.width as f32,
             screen_height: size.height as f32,
+            align_x,
             _pad3: 0,
         };
         let time_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -467,6 +473,7 @@ impl State {
             snow_scale,
             snow_density,
             fog_density,
+            align_x,
             #[cfg(target_os = "android")]
             android_window: None,
         }
@@ -500,6 +507,21 @@ impl State {
         self.time_val = time;
     }
 
+    pub fn update_settings(
+        &mut self,
+        align_x: f32,
+        weather_type: u32,
+        weather_intensity: f32,
+        wind_speed: f32,
+        fog_density: f32,
+    ) {
+        self.align_x = align_x;
+        self.weather_type = weather_type;
+        self.weather_intensity = weather_intensity;
+        self.wind_speed = wind_speed;
+        self.fog_density = fog_density;
+    }
+
     pub fn render(
         &mut self,
         window: Option<&winit::window::Window>,
@@ -530,6 +552,7 @@ impl State {
             fog_density: self.fog_density,
             screen_width: self.size.width as f32,
             screen_height: self.size.height as f32,
+            align_x: self.align_x,
             _pad3: 0,
         };
         self.queue

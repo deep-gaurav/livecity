@@ -23,7 +23,21 @@
             <meta-data
                 android:name="android.service.wallpaper"
                 android:resource="@xml/wallpaper" />
+            <meta-data
+                android:name="android.service.wallpaper.settingsActivity"
+                android:value=".SettingsActivity" />
         </service>
+
+        <activity
+            android:name=".SettingsActivity"
+            android:label="LiveCity Settings"
+            android:exported="true"
+            android:theme="@style/Theme.AppCompat.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
     </application>
 

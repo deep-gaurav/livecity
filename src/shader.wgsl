@@ -29,7 +29,8 @@ struct TimeUniform {
     fog_density: f32,
     screen_width: f32,
     screen_height: f32,
-    pad3: f32,
+    // New: Alignment (0.0 = Left, 0.5 = Center, 1.0 = Right)
+    align_x: f32, 
 };
 
 @group(0) @binding(0)
@@ -70,18 +71,46 @@ fn vs_main(in: VertexInput) -> VertexOutput {
         let image_aspect = 1.7777; // 16.0 / 9.0
         
         var scale = vec2<f32>(1.0, 1.0);
+        
         if (screen_aspect < image_aspect) {
             // Screen is taller than image (e.g. Portrait)
-            // We want to match Height, so we scale Width (UV x) to zoom in.
-            // UV x range becomes smaller (e.g. 0.25 to 0.75) to display the center of texture.
+            // We match Height, and horizontal UVs need crop.
             scale.x = screen_aspect / image_aspect;
+            
+            // Apply scale
+            // UV range becomes [0 + offset, scale.x + offset] instead of [0, 1] essentially
+            // But we do it by transforming standard [0,1] UVs
+            
+            // 1. Center logic: out.uv.x = (base_uv.x - 0.5) * scale.x + 0.5;
+            
+            // 2. Alignment Logic:
+            // The visible width in UV space is `scale.x` (e.g. 0.5).
+            // Total width is 1.0. 
+            // We have free space of (1.0 - scale.x).
+            // We slide the window based on align_x.
+            
+            // When base_uv.x = 0 (Left of Screen), we want texture_uv = start_offset
+            // When base_uv.x = 1 (Right of Screen), we want texture_uv = start_offset + scale.x
+            
+            let visible_width = scale.x; // e.g., 0.5625 for 9:16 screen on 16:9 img
+            let empty_space = 1.0 - visible_width;
+            
+            // align_x=0 -> offset=0
+            // align_x=1 -> offset=empty_space
+            let offset_x = empty_space * u_time.align_x;
+            
+            out.uv.x = offset_x + base_uv.x * visible_width;
+            out.uv.y = base_uv.y; // Height matches
+            
         } else {
             // Screen is wider than image
-            // We want to match Width, so we scale Height (UV y) to zoom in.
+            // We match Width, so we scale Height (UV y) to zoom in.
+            // Alignment usually only relevant x-axis for this wallpaper, vertical we keep centered
             scale.y = image_aspect / screen_aspect;
+            out.uv.x = base_uv.x;
+            out.uv.y = (base_uv.y - 0.5) * scale.y + 0.5;
         }
         
-        out.uv = (base_uv - 0.5) * scale + 0.5;
     } else {
         out.uv = base_uv;
     }
