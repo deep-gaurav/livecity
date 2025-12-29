@@ -13,7 +13,7 @@ env_logger = "0.11"
 log = "0.4"
 pollster = "0.3"
 bytemuck = { version = "1.16", features = ["derive"] }
-image = "0.24"
+image = { version = "0.24", features = ["exr", "png", "jpeg"] }
 egui = "0.27"
 egui-wgpu = "0.27"
 egui-winit = "0.27"

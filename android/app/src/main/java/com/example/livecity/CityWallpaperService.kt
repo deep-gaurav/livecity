@@ -139,9 +139,9 @@ class CityWallpaperService : WallpaperService() {
                 val dropScaleFar = prefs.getFloat("pref_drop_scale_far", 30.0f)
                 val dropDensity = prefs.getFloat("pref_drop_density", 3.0f)
                 
-                val splashScaleNear = prefs.getFloat("pref_splash_scale_near", 2.0f)
-                val splashScaleFar = prefs.getFloat("pref_splash_scale_far", 30.0f)
-                val splashProb = prefs.getFloat("pref_splash_prob", 0.25f)
+                val splashScaleNear = prefs.getFloat("pref_splash_scale_near", 10.0f)
+                val splashScaleFar = prefs.getFloat("pref_splash_scale_far", 100.0f)
+                val splashProb = prefs.getFloat("pref_splash_prob", 0.05f)
                 
                 native.updateSettings(rustStatePtr, xOffset, weatherType, weatherIntensity, windSpeed, fogDensity, frameX, cityX, dropScaleNear, dropScaleFar, dropDensity, splashScaleNear, splashScaleFar, splashProb)
             }

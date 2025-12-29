@@ -139,7 +139,7 @@ impl State {
             .request_device(
                 &wgpu::DeviceDescriptor {
                     label: None,
-                    required_features: wgpu::Features::empty(),
+                    required_features: wgpu::Features::FLOAT32_FILTERABLE,
                     required_limits: wgpu::Limits::default(),
                 },
                 None, // Trace path
@@ -207,9 +207,9 @@ impl State {
         let drop_scale_far = 1.0;
         let drop_density = 3.0;
 
-        let splash_scale_near = 20.0;
-        let splash_scale_far = 205.0;
-        let splash_prob = 0.3;
+        let splash_scale_near = 10.0;
+        let splash_scale_far = 100.0;
+        let splash_prob = 0.05;
 
         let street_light_intensity = 0.7;
 
@@ -273,13 +273,13 @@ impl State {
         let street_lights_texture =
             Texture::from_bytes(&device, &queue, street_lights_bytes, "street_lights.png").unwrap();
 
-        let city_normal_bytes = include_bytes!("../assets/city_normal.png");
+        let city_normal_bytes = include_bytes!("../assets/city_normal.exr");
         let city_normal_texture =
-            Texture::from_bytes(&device, &queue, city_normal_bytes, "city_normal.png").unwrap();
+            Texture::from_bytes(&device, &queue, city_normal_bytes, "city_normal.exr").unwrap();
 
-        let city_depth_bytes = include_bytes!("../assets/city_depth.png");
+        let city_depth_bytes = include_bytes!("../assets/city_depth.exr");
         let city_depth_texture =
-            Texture::from_bytes(&device, &queue, city_depth_bytes, "city_depth.png").unwrap();
+            Texture::from_bytes(&device, &queue, city_depth_bytes, "city_depth.exr").unwrap();
 
         let frame_bytes = include_bytes!("../assets/frame.png");
         let frame_texture = Texture::from_bytes(&device, &queue, frame_bytes, "frame.png").unwrap();
@@ -822,6 +822,7 @@ impl State {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
+
         Ok(())
     }
 }
@@ -849,12 +850,192 @@ impl Texture {
         img: &image::DynamicImage,
         label: Option<&str>,
     ) -> Result<Self, image::ImageError> {
-        let rgba = img.to_rgba8();
-        let dimensions = rgba.dimensions();
+        Self::create_texture(device, queue, img, label)
+    }
 
+    fn create_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        img: &image::DynamicImage,
+        label: Option<&str>,
+    ) -> Result<Self, image::ImageError> {
+        let label_name = label.unwrap_or("Unknown");
+        log::info!("Loading texture: {}", label_name);
+
+        // Helper to log center pixel
+        let log_center_pixel = |w: u32, h: u32, pixels: &[f32], channels: usize| {
+            let cx = (w / 2) as usize;
+            let cy = (h / 2) as usize;
+            let idx = (cy * w as usize + cx) * channels;
+            if idx + 3 < pixels.len() {
+                let r = pixels[idx];
+                let g = pixels[idx + 1];
+                let b = pixels[idx + 2];
+                // If channels < 4, alpha is 1.0 implicitly
+                let a = if channels > 3 { pixels[idx + 3] } else { 1.0 };
+                log::info!(
+                    "  CPU Sample @ ({}, {}): R={:.4}, G={:.4}, B={:.4}, A={:.4}",
+                    cx,
+                    cy,
+                    r,
+                    g,
+                    b,
+                    a
+                );
+            }
+        };
+
+        let (width, height, format, bytes, bytes_per_row) = match img {
+            image::DynamicImage::ImageRgba32F(img_buffer) => {
+                let (w, h) = img_buffer.dimensions();
+                log::info!("  Format: ImageRgba32F (EXR/HDR), Size: {}x{}", w, h);
+                log_center_pixel(w, h, img_buffer.as_raw(), 4);
+                (
+                    w,
+                    h,
+                    wgpu::TextureFormat::Rgba32Float,
+                    bytemuck::cast_slice(img_buffer.as_raw()),
+                    w * 16,
+                )
+            }
+            image::DynamicImage::ImageRgb32F(img_buffer) => {
+                let (w, h) = img_buffer.dimensions();
+                log::info!(
+                    "  Format: ImageRgb32F (EXR/HDR - No Alpha), Size: {}x{}",
+                    w,
+                    h
+                );
+                log_center_pixel(w, h, img_buffer.as_raw(), 3);
+
+                // Convert RGB32F -> RGBA32F for WGPU (since Rgb32Float texture format is rarely supported as render target or bindable, Rgba32Float is safer)
+                // Or we can just pad it.
+                let pixel_count = (w * h) as usize;
+                let mut rgba_data = Vec::with_capacity(pixel_count * 4);
+                for pixel in img_buffer.pixels() {
+                    rgba_data.push(pixel[0]);
+                    rgba_data.push(pixel[1]);
+                    rgba_data.push(pixel[2]);
+                    rgba_data.push(1.0); // Alpha
+                }
+
+                // We need to return a slice. Since `rgba_data` is a Vec created here, we can't return a reference to it easily in this match structure
+                // without changing the structure to return Cow or owned Vec.
+                // The `bytes` variable in the match result expects a slice `&[u8]`.
+                // Let's change the logic to handle the upload INSIDE the match arm to avoid lifetime issues with local Vec.
+
+                let size = wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                };
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label,
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba32Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        aspect: wgpu::TextureAspect::All,
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                    },
+                    bytemuck::cast_slice(&rgba_data),
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 16),
+                        rows_per_image: Some(h),
+                    },
+                    size,
+                );
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                    address_mode_u: wgpu::AddressMode::ClampToEdge,
+                    address_mode_v: wgpu::AddressMode::ClampToEdge,
+                    address_mode_w: wgpu::AddressMode::ClampToEdge,
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    mipmap_filter: wgpu::FilterMode::Nearest,
+                    ..Default::default()
+                });
+
+                return Ok(Self {
+                    texture,
+                    view,
+                    sampler,
+                });
+            }
+            _ => {
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                log::info!("  Format: Rgba8UnormSrgb (PNG/JPG), Size: {}x{}", w, h);
+                // ... rest of the code is unchanged logic, but we need to return vars from match
+                // Actually my previous refactor made this match return tuple.
+                // So I can just inject the log here.
+
+                // Let's prevent massive duplication again and just return the tuple.
+                // Re-implementing the match arm logic cleanly.
+
+                let size = wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                };
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label,
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                });
+
+                queue.write_texture(
+                    wgpu::ImageCopyTexture {
+                        aspect: wgpu::TextureAspect::All,
+                        texture: &texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                    },
+                    &rgba,
+                    wgpu::ImageDataLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * w),
+                        rows_per_image: Some(h),
+                    },
+                    size,
+                );
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                    address_mode_u: wgpu::AddressMode::ClampToEdge,
+                    address_mode_v: wgpu::AddressMode::ClampToEdge,
+                    address_mode_w: wgpu::AddressMode::ClampToEdge,
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Nearest,
+                    mipmap_filter: wgpu::FilterMode::Nearest,
+                    ..Default::default()
+                });
+
+                return Ok(Self {
+                    texture,
+                    view,
+                    sampler,
+                });
+            }
+        };
+
+        // Path for Float32 (ImageRgba32F only now)
         let size = wgpu::Extent3d {
-            width: dimensions.0,
-            height: dimensions.1,
+            width,
+            height,
             depth_or_array_layers: 1,
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -863,7 +1044,7 @@ impl Texture {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -875,11 +1056,11 @@ impl Texture {
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
             },
-            &rgba,
+            bytes,
             wgpu::ImageDataLayout {
                 offset: 0,
-                bytes_per_row: Some(4 * dimensions.0),
-                rows_per_image: Some(dimensions.1),
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(height),
             },
             size,
         );
@@ -890,7 +1071,7 @@ impl Texture {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
